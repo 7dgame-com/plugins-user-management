@@ -2,7 +2,7 @@ name: Deploy
 
 on:
   push:
-    branches: [main, develop, publish]
+    branches: [main, develop, test, publish]
 
 env:
   REGISTRY: hkccr.ccs.tencentyun.com
@@ -53,6 +53,7 @@ jobs:
           tags: |
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=develop,enable=${{ github.ref == 'refs/heads/develop' }}
+            type=raw,value=test,enable=${{ github.ref == 'refs/heads/test' }}
             type=raw,value=publish,enable=${{ github.ref == 'refs/heads/publish' }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/publish' }}
 
