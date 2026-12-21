@@ -7,7 +7,7 @@
       <div v-if="pendingRole || writeUnknown" class="write-status" role="status">
         <p v-if="writeUnknown">{{ t('user.messages.writeUnknown') }}</p>
         <template v-else-if="pendingRole">
-          <p>{{ t('user.messages.profileSaved') }}</p>
+          <p>{{ pendingRoleMessage }}</p>
           <p>{{ t('user.role') }} · {{ t('user.roles.' + pendingRole.role) }}</p>
           <p v-if="roleConflict">{{ t('user.messages.roleConflict') }}</p>
           <p v-else-if="!roleVerified">{{ t('user.messages.writeUnknown') }}</p>
@@ -103,7 +103,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -135,15 +135,25 @@ const organizations = ref<OrganizationItem[]>([])
 const organizationsLoading = ref(false)
 const organizationsError = ref('')
 
-const isEdit = computed(() => !!route.params.id)
+// This editor belongs to one target for its entire lifetime, including
+// validation, profile updates and a follow-up role change.
+const targetId = String(route.params.id ?? '')
+const isEdit = !!targetId
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+const isCurrent = () => !disposed && String(route.params.id ?? '') === targetId
 
 const currentUserRoles = ref<string[]>([])
+let originalProfile: { nickname: string; email: string; status: number } | undefined
 const originalRole = ref('')
 const originalRoles = ref<string[]>([])
 const originalOrganizations = ref<number[] | null>(null)
 const ready = ref(false)
 const writeUnknown = ref(false)
 const pendingRole = ref<PendingRole | null>(null)
+const pendingRoleMessage = computed(() => t(pendingRole.value?.roleOnly
+  ? 'user.messages.rolePending'
+  : 'user.messages.profileSaved'))
 const roleVerified = ref(false)
 const roleConflict = computed(() => pendingRole.value && roleVerified.value &&
   originalRoles.value.join() !== pendingRole.value.expectedRoles.join())
@@ -179,7 +189,7 @@ const availableRoleOptions = computed(() => {
 
 const canEditRole = computed(() => {
   if (!can('change-role')) return false
-  if (!isEdit.value) return false
+  if (!isEdit) return false
   const myLevel = getRoleLevel(currentUserRoles.value)
   const targetLevel = ROLE_PRIORITY[originalRole.value] || 0
   return targetLevel <= myLevel
@@ -187,7 +197,7 @@ const canEditRole = computed(() => {
 
 const rules = computed(() => ({
   username: [{ required: true, message: t('user.messages.usernameRequired'), trigger: 'blur' }],
-  password: isEdit.value
+  password: isEdit
     ? []
     : [{ required: true, message: t('user.messages.passwordRequired'), trigger: 'blur' }]
 }))
@@ -195,10 +205,11 @@ const rules = computed(() => ({
 async function fetchCurrentUser() {
   try {
     const { data } = await verifyCurrentToken()
+    if (!isCurrent()) return
     currentUserRoles.value = data.data?.roles || []
     const actor = Number(data.data?.id)
-    if (isEdit.value && Number.isSafeInteger(actor) && actor > 0) {
-      storageKey = 'user-mgmt:pending-role:' + actor + ':' + route.params.id
+    if (isEdit && Number.isSafeInteger(actor) && actor > 0) {
+      storageKey = 'user-mgmt:pending-role:' + actor + ':' + targetId
     }
   } catch {
     // silent
@@ -206,11 +217,12 @@ async function fetchCurrentUser() {
 }
 
 async function loadUser() {
-  if (!isEdit.value) return true
+  if (!isEdit) return true
   try {
-    const { data } = await getPluginUserDetail(String(route.params.id))
+    const { data } = await getPluginUserDetail(targetId)
+    if (!isCurrent()) return false
     const user = data.data
-    if (!user || (user.id != null && String(user.id) !== route.params.id) || !Array.isArray(user.roles)) {
+    if (!user || (user.id != null && String(user.id) !== targetId) || !Array.isArray(user.roles)) {
       throw new Error('Unexpected user detail')
     }
     // 根用户不允许编辑
@@ -223,6 +235,8 @@ async function loadUser() {
     form.nickname = user.nickname || ''
     form.email = user.email || ''
     form.status = user.status
+    // Detail responses may use the username as a display fallback for a null nickname.
+    originalProfile = { nickname: form.nickname, email: form.email, status: form.status }
     const highest = getHighestRole(user.roles)
     form.role = highest
     originalRole.value = highest
@@ -233,6 +247,7 @@ async function loadUser() {
     form.organization_ids = [...(originalOrganizations.value ?? [])]
     return true
   } catch {
+    if (!isCurrent()) return false
     ElMessage.error(t('user.messages.loadFailed'))
     if (!pendingRole.value) router.back()
     return false
@@ -244,6 +259,7 @@ async function loadOrganizations() {
   organizationsError.value = ''
   try {
     const { data } = await listOrganizations()
+    if (!isCurrent()) return
     if (data.code === 0 && Array.isArray(data.data)) {
       organizations.value = data.data
       return
@@ -253,6 +269,7 @@ async function loadOrganizations() {
     organizationsError.value = t('organization.messages.selectorLoadFailed')
     ElMessage.error(organizationsError.value)
   } catch {
+    if (!isCurrent()) return
     organizations.value = []
     organizationsError.value = t('organization.messages.selectorLoadFailed')
     ElMessage.error(organizationsError.value)
@@ -282,26 +299,30 @@ function roleApplied() {
 }
 
 async function submitRole(item: PendingRole) {
+  if (!isCurrent()) return
   try {
-    const response = await changePluginUserRole(String(route.params.id), item.role, item.expectedRoles, item.correlationId)
+    const response = await changePluginUserRole(targetId, item.role, item.expectedRoles, item.correlationId)
+    if (!isCurrent()) return
     assertPluginUserWriteSucceeded(response, t('user.messages.operationFailed'))
     setPendingRole(null)
     ElMessage.success(t('user.messages.updateSuccess'))
     router.push('/users')
   } catch {
+    if (!isCurrent()) return
     // The request may have committed. Re-read before allowing another write.
     roleVerified.value = await loadUser()
-    if (!roleVerified.value || !roleApplied()) ElMessage.warning(t('user.messages.profileSaved'))
+    if (!isCurrent()) return
+    if (!roleVerified.value || !roleApplied()) ElMessage.warning(pendingRoleMessage.value)
   }
 }
 
 async function retryRole() {
-  if (loading.value || !pendingRole.value || roleConflict.value) return
+  if (!isCurrent() || loading.value || !pendingRole.value || roleConflict.value) return
   loading.value = true
   try {
     const checkOnly = !roleVerified.value
     roleVerified.value = await loadUser()
-    if (!roleVerified.value || roleApplied() || checkOnly || roleConflict.value || !canEditRole.value) return
+    if (!isCurrent() || !roleVerified.value || roleApplied() || checkOnly || roleConflict.value || !canEditRole.value) return
     if (!availableRoleOptions.value.some(option => option.value === pendingRole.value?.role)) return
     await submitRole(pendingRole.value)
   } finally {
@@ -310,59 +331,70 @@ async function retryRole() {
 }
 
 async function handleSubmit() {
-  if (loading.value || !ready.value || pendingRole.value || writeUnknown.value) return
+  if (!isCurrent() || loading.value || !ready.value || pendingRole.value || writeUnknown.value) return
   loading.value = true
   try {
     if (formRef.value) {
       const valid = await formRef.value.validate().catch(() => false)
-      if (!valid) return
+      if (!valid || !isCurrent()) return
     }
 
-    const payload: any = {
-      nickname: form.nickname,
-      email: form.email,
-      status: form.status
-    }
-    if (!isEdit.value) payload.username = form.username
+    const payload: Record<string, unknown> = {}
     if (form.password) payload.password = form.password
-    if (!isEdit.value) {
+    if (!isEdit) {
+      payload.username = form.username
+      payload.nickname = form.nickname
+      payload.email = form.email
+      payload.status = form.status
       payload.organization_ids = [...form.organization_ids]
-    } else if (originalOrganizations.value && !organizationsLoading.value && !organizationsError.value) {
+    } else {
+      if (!originalProfile) return
+      for (const key of ['nickname', 'email', 'status'] as const) {
+        if (form[key] !== originalProfile[key]) payload[key] = form[key]
+      }
       const original = originalOrganizations.value
-      if (original.length !== form.organization_ids.length || original.some(id => !form.organization_ids.includes(id))) {
+      if (original && !organizationsLoading.value && !organizationsError.value &&
+          (original.length !== form.organization_ids.length || original.some(id => !form.organization_ids.includes(id)))) {
         payload.organization_ids = [...form.organization_ids]
         payload.expected_organization_ids = [...original]
       }
     }
 
-    if (isEdit.value) {
+    if (isEdit) {
       const changeRole = canEditRole.value && form.role && form.role !== originalRole.value
       if (changeRole && !availableRoleOptions.value.some(option => option.value === form.role)) {
         ElMessage.error(t('user.messages.roleChangeFailed'))
         return
       }
+      const hasProfileChanges = Object.keys(payload).length > 0
       const item = changeRole ? {
         role: form.role,
+        roleOnly: !hasProfileChanges,
         expectedRoles: originalRoles.value.slice(),
         correlationId: createPluginUserWriteIdempotencyKey(),
         createdAt: Date.now(),
       } : null
-      const response = await updatePluginUser({ id: route.params.id, ...payload })
-      assertPluginUserWriteSucceeded(response, t('user.messages.operationFailed'))
-      form.password = ''
+      if (hasProfileChanges) {
+        const response = await updatePluginUser({ id: targetId, ...payload })
+        if (!isCurrent()) return
+        assertPluginUserWriteSucceeded(response, t('user.messages.operationFailed'))
+        form.password = ''
+      }
       if (item) {
         setPendingRole(item)
         await submitRole(item)
         return
       }
-      ElMessage.success(t('user.messages.updateSuccess'))
+      if (hasProfileChanges) ElMessage.success(t('user.messages.updateSuccess'))
     } else {
       const response = await createPluginUser(payload)
+      if (!isCurrent()) return
       assertPluginUserWriteSucceeded(response, t('user.messages.operationFailed'))
       ElMessage.success(t('user.messages.createSuccess'))
     }
     router.push('/users')
   } catch (err: any) {
+    if (!isCurrent()) return
     writeUnknown.value = isUnconfirmedWrite(err)
     if (writeUnknown.value) {
       form.password = ''
@@ -377,7 +409,7 @@ async function handleSubmit() {
 
 onMounted(async () => {
   const [, , loaded] = await Promise.all([fetchCurrentUser(), loadOrganizations(), loadUser()])
-  if (!loaded) return
+  if (!isCurrent() || !loaded) return
   pendingRole.value = readPendingRole(storageKey)
   roleVerified.value = true
   if (!roleApplied()) ready.value = true

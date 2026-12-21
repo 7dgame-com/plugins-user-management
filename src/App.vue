@@ -36,14 +36,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { isInIframe, getToken, setToken, removeToken, haveSameTokenActor } from './utils/token'
+import { isInIframe, getToken, setToken, removeAllTokens, removeRefreshToken, haveSameTokenActor } from './utils/token'
 import { usePluginMessageBridge } from './composables/usePluginMessageBridge'
+import { useAuthSession } from './composables/useAuthSession'
 import { usePermissions, type Permissions } from './composables/usePermissions'
 import { setThemeFromConfig } from './composables/useTheme'
-import { clearArmedRoleWriteCanary, handleRoleWriteHostMessage } from './api'
+import { clearArmedRoleWriteCanary, handleRoleWriteHostMessage, invalidatePendingSessionRequests } from './api'
 
 declare const __APP_VERSION__: string
 const appVersion = `v${__APP_VERSION__}`
@@ -51,8 +52,12 @@ const appVersion = `v${__APP_VERSION__}`
 const { t } = useI18n()
 
 const route = useRoute()
-const hasToken = ref(!!getToken())
+// The early INIT handler or another parent-token listener can update localStorage
+// before this bridge runs. Compare against the token this app actually accepted.
+const hostToken = ref<string | null>(null)
+const hasToken = computed(() => !!hostToken.value)
 const inIframe = ref(isInIframe())
+const { clearSession } = useAuthSession()
 const { loaded, can, fetchPermissions } = usePermissions()
 
 // 公开路由不需要 token 认证
@@ -80,22 +85,45 @@ const showHandshake = computed(() =>
   !isPublicRoute.value && (!inIframe.value || !hasToken.value || !loaded.value)
 )
 
-function applyHostToken(newToken: string) {
-  if (!haveSameTokenActor(getToken(), newToken)) {
-    clearArmedRoleWriteCanary()
-  }
-
-  if (newToken) {
-    setToken(newToken)
-    hasToken.value = true
-    refreshPermissions(true)
-  } else {
-    removeToken()
-    hasToken.value = false
-  }
+function resetSession(nextToken: string | null) {
+  clearSession()
+  invalidatePendingSessionRequests(nextToken)
+  if (hostToken.value || !nextToken) clearArmedRoleWriteCanary()
+  hostToken.value = nextToken
 }
 
-const { isReady, onMessage } = usePluginMessageBridge({
+function applyHostToken(value: string) {
+  if (!inIframe.value) return
+  const newToken = typeof value === 'string' ? value.trim() : ''
+  if (!newToken) {
+    // Do not sign out a different operator whose tab now owns shared storage.
+    if (haveSameTokenActor(hostToken.value, getToken())) removeAllTokens()
+    resetSession(null)
+    return
+  }
+  if (!haveSameTokenActor(hostToken.value, newToken)) {
+    removeRefreshToken()
+    resetSession(newToken)
+  } else {
+    hostToken.value = newToken
+  }
+  setToken(newToken)
+  refreshPermissions(true)
+}
+
+function onStorageChange() {
+  if (!hostToken.value) return
+  const current = getToken()
+  if (current === hostToken.value) return
+  if (!current || !haveSameTokenActor(hostToken.value, current)) {
+    resetSession(null)
+    return
+  }
+  hostToken.value = current
+  refreshPermissions(true)
+}
+
+const { onMessage } = usePluginMessageBridge({
   onInit: (payload) => {
     applyHostToken(payload.token)
     setThemeFromConfig(payload.config)
@@ -103,11 +131,7 @@ const { isReady, onMessage } = usePluginMessageBridge({
   onTokenUpdate: (newToken) => {
     applyHostToken(newToken)
   },
-  onDestroy: () => {
-    clearArmedRoleWriteCanary()
-    removeToken()
-    hasToken.value = false
-  }
+  onDestroy: () => applyHostToken('')
 })
 
 onMessage('ROLE_WRITE_CANARY_ARM_ACK', (payload) => {
@@ -118,19 +142,17 @@ onMessage('ROLE_WRITE_CANARY_HANDOFF', (payload) => {
 })
 
 onMounted(() => {
-  if (isPublicRoute.value) return
-  inIframe.value = isInIframe()
-
-  if (!inIframe.value) {
-    // 非 iframe 环境：清除所有缓存 token，不允许复用
-    removeToken()
-    hasToken.value = false
-  } else {
-    // iframe 环境：可复用已有 token（避免重载时重新握手）
-    hasToken.value = !!getToken()
-    if (hasToken.value) refreshPermissions()
+  window.addEventListener('storage', onStorageChange)
+  // Only an INIT received in this iframe can authorize the initial route.
+  // localStorage alone may belong to another tab.
+  const frame = window as Window & { __EARLY_INIT_PAYLOAD__?: { token?: string } | null }
+  const early = frame.__EARLY_INIT_PAYLOAD__
+  delete frame.__EARLY_INIT_PAYLOAD__
+  if (inIframe.value && early?.token && early.token === getToken()) {
+    applyHostToken(early.token)
   }
 })
+onBeforeUnmount(() => window.removeEventListener('storage', onStorageChange))
 </script>
 
 <style scoped>

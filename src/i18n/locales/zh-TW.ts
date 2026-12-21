@@ -88,6 +88,7 @@ export default {
       createSuccess: '建立成功',
       writeUnknown: '提交結果待確認。請先核對最新記錄，勿重複提交。',
       profileSaved: '資料已儲存，角色變更尚未確認。',
+      rolePending: '角色變更尚未確認。',
       retryRole: '僅重試角色變更',
       checkRole: '核對目前角色',
       roleConflict: '其他操作已修改角色。請離開並重新開啟使用者資料。',

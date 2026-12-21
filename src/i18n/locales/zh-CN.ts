@@ -90,6 +90,7 @@ export default {
       createSuccess: '创建成功',
       writeUnknown: '提交结果待确认。请先核对最新记录，勿重复提交。',
       profileSaved: '资料已保存，角色变更尚未确认。',
+      rolePending: '角色变更尚未确认。',
       retryRole: '仅重试角色变更',
       checkRole: '核对当前角色',
       roleConflict: '其他操作已更改角色。请退出并重新打开用户资料。',

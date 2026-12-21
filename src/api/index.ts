@@ -62,6 +62,36 @@ let failedQueue: Array<{
   reject: (error: Error) => void
 }> = []
 let bootstrapTokenPromise: Promise<string | null> | null = null
+let hostSessionVersion = 0
+let acceptedHostToken: string | null | undefined
+const requestSessions = new WeakMap<InternalAxiosRequestConfig, number>()
+
+// Storage is shared across tabs. Its change event can arrive after a request
+// has already started, so also check the accepted operator at each boundary.
+function isCurrentSession(version: number | undefined) {
+  if (version !== hostSessionVersion) return false
+  // Undefined means bootstrap. Null means the host has explicitly signed out.
+  if (acceptedHostToken === null) return false
+  if (acceptedHostToken === undefined) return true
+  const current = getToken()
+  return current === acceptedHostToken || haveSameTokenActor(acceptedHostToken, current)
+}
+
+class SessionChangedError extends Error {
+  constructor() {
+    super('Session changed. Reload before submitting again.')
+  }
+}
+
+// A late refresh or response header must never supply credentials to a later
+// operator. A logout followed by a login as the same uid is also a new session.
+export function invalidatePendingSessionRequests(nextToken?: string | null) {
+  acceptedHostToken = nextToken
+  ++hostSessionVersion
+  isRefreshing = false
+  bootstrapTokenPromise = null
+  processQueue(new SessionChangedError(), null)
+}
 
 function processQueue(error: Error | null, token: string | null) {
   failedQueue.forEach(({ resolve, reject }) => {
@@ -92,9 +122,10 @@ function acceptRefreshedToken(
   return candidateToken!
 }
 
-async function tryRefreshToken(staleToken: string | null): Promise<string | null> {
+async function tryRefreshToken(staleToken: string | null, version: number): Promise<string | null> {
   if (isInIframe()) {
     const result = await requestParentTokenRefresh()
+    if (!isCurrentSession(version)) return null
     const parentToken = acceptRefreshedToken(staleToken, result?.accessToken)
     if (parentToken) {
       return parentToken
@@ -115,6 +146,7 @@ async function tryRefreshToken(staleToken: string | null): Promise<string | null
 
   try {
     const res = await axios.post('/api/v1/auth/refresh', { refreshToken })
+    if (!isCurrentSession(version)) return null
     const tokenPayload = res.data?.token ?? res.data
     const accessToken = tokenPayload?.accessToken ?? tokenPayload?.token
     const newRefreshToken = tokenPayload?.refreshToken
@@ -140,9 +172,10 @@ async function getRequestToken(): Promise<string | null> {
   }
 
   if (!bootstrapTokenPromise) {
-    bootstrapTokenPromise = tryRefreshToken(null)
+    const version = hostSessionVersion
+    bootstrapTokenPromise = tryRefreshToken(null, version)
       .finally(() => {
-        bootstrapTokenPromise = null
+        if (version === hostSessionVersion) bootstrapTokenPromise = null
       })
   }
 
@@ -153,15 +186,25 @@ async function getRequestToken(): Promise<string | null> {
  * 为 axios 实例添加请求/响应拦截器
  */
 function setupInterceptors(instance: ReturnType<typeof axios.create>) {
+  const isPublicRegistration = (config: InternalAxiosRequestConfig) => instance === userApi && (
+    (config.method === 'get' && config.url === '/check-invitation') ||
+    (config.method === 'post' && (config.url === '/register-send-code' || config.url === '/register'))
+  )
+
   // Request: 注入 Authorization header
   instance.interceptors.request.use(async (config) => {
     if (config.method === 'post' && !config.headers.has('Idempotency-Key')) {
       config.headers.set('Idempotency-Key', createPluginUserWriteIdempotencyKey())
     }
+    if (isPublicRegistration(config)) return config
+    const version = hostSessionVersion
+    if (!isCurrentSession(version)) throw new SessionChangedError()
+    requestSessions.set(config, version)
     const token = await getRequestToken()
+    if (!isCurrentSession(version)) throw new SessionChangedError()
     if (config.method === 'post' && (config as { _retry?: boolean })._retry &&
         !haveSameTokenActor(accessTokenFromAuthorization(config.headers.Authorization), token)) {
-      throw new Error('Session changed. Reload before submitting again.')
+      throw new SessionChangedError()
     }
     if (token) config.headers.Authorization = `Bearer ${token}`
     return config
@@ -170,6 +213,8 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
   // Response: 提取 x-refresh-token 响应头 + 处理 401 刷新
   instance.interceptors.response.use(
     (res) => {
+      if (isPublicRegistration(res.config)) return res
+      if (!isCurrentSession(requestSessions.get(res.config))) throw new SessionChangedError()
       const refreshToken = res.headers['x-refresh-token']
       if (refreshToken) setRefreshToken(refreshToken)
       return res
@@ -178,8 +223,13 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
       const originalRequest = err.config as InternalAxiosRequestConfig & {
         _retry?: boolean
       }
+      const version = hostSessionVersion
+      if (originalRequest && isPublicRegistration(originalRequest)) return Promise.reject(err)
+      if (originalRequest && !isCurrentSession(requestSessions.get(originalRequest))) {
+        return Promise.reject(new SessionChangedError())
+      }
 
-      if (err.response?.status !== 401 || originalRequest._retry) {
+      if (!originalRequest || err.response?.status !== 401 || originalRequest._retry) {
         return Promise.reject(err)
       }
 
@@ -200,6 +250,7 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
         return new Promise<string>((resolve, reject) => {
           failedQueue.push({ resolve, reject })
         }).then((newToken) => {
+          if (!isCurrentSession(version)) throw new SessionChangedError()
           if (!isUsableRefreshedToken(staleToken, newToken)) return Promise.reject(err)
           originalRequest.headers.Authorization = `Bearer ${newToken}`
           originalRequest._retry = true
@@ -211,7 +262,8 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
       isRefreshing = true
 
       try {
-        const newToken = await tryRefreshToken(staleToken)
+        const newToken = await tryRefreshToken(staleToken, version)
+        if (!isCurrentSession(version)) throw new SessionChangedError()
 
         if (!newToken) {
           throw new Error('Token refresh failed')
@@ -221,6 +273,7 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
         originalRequest.headers.Authorization = `Bearer ${newToken}`
         return instance(originalRequest)
       } catch (refreshError) {
+        if (!isCurrentSession(version)) throw new SessionChangedError()
         const racedToken = acceptRefreshedToken(staleToken, getToken())
         if (racedToken) {
           processQueue(null, racedToken)
@@ -243,7 +296,7 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
 
         return Promise.reject(refreshError)
       } finally {
-        isRefreshing = false
+        if (version === hostSessionVersion) isRefreshing = false
       }
     }
   )
@@ -1030,6 +1083,7 @@ function createRoleWriteCorrelationId(): string {
 }
 
 function shouldFallbackToLegacyPluginUser(err: AxiosError): boolean {
+  if (err instanceof SessionChangedError) return false
   if (!err.response) {
     return true
   }

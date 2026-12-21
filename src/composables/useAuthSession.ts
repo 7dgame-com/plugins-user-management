@@ -29,6 +29,15 @@ function extractSessionPayload(
 }
 
 export function useAuthSession() {
+  function clearSession() {
+    // Invalidate pending verification even if the host sends no replacement token.
+    ++sessionVersion
+    loadingPromise = null
+    loaded.value = false
+    user.value = null
+    loading.value = false
+  }
+
   async function fetchSession(force = false) {
     if (loaded.value && !force) {
       return
@@ -45,6 +54,9 @@ export function useAuthSession() {
       try {
         const response = await verifyCurrentToken()
         if (version !== sessionVersion) return
+        if (response.data?.code != null && String(response.data.code) !== '0') {
+          throw new Error('Session verification failed')
+        }
         const responseBody = response.data as { data?: Partial<AuthSessionUser> } | Partial<AuthSessionUser>
         const payload = extractSessionPayload(responseBody)
 
@@ -78,6 +90,7 @@ export function useAuthSession() {
     isRootUser,
     isAdminUser,
     hasRootAccess,
+    clearSession,
     fetchSession,
   }
 }

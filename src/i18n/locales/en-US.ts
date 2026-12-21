@@ -89,6 +89,7 @@ export default {
       createSuccess: 'Created successfully',
       writeUnknown: 'Submission status unknown. Check the latest record before submitting again.',
       profileSaved: 'Profile saved. The role change is still unconfirmed.',
+      rolePending: 'The role change is still unconfirmed.',
       retryRole: 'Retry role change only',
       checkRole: 'Check current role',
       roleConflict: 'The role changed elsewhere. Close and reopen this profile.',

@@ -32,6 +32,7 @@ describe('Bug Condition Exploration', () => {
   it('Bug 2: TOKEN_EXPIRED should NOT be sent when local refresh token exists', async () => {
     // local refresh token present — fixed code should try it before sending TOKEN_EXPIRED
     localStorage.setItem('user-mgmt-refresh-token', 'test-refresh-token')
+    vi.spyOn(axios, 'post').mockRejectedValue(new Error('Offline refresh failure'))
 
     const postMessageSpy = vi.spyOn(window.parent, 'postMessage')
     const tokenModule = await import('../utils/token')
@@ -209,6 +210,63 @@ describe('Preservation', () => {
     }
   })
 
+  it.each(['parent', 'local'])('ignores a delayed %s refresh after an operator change', async source => {
+    const token = await import('../utils/token')
+    const { mainApi, invalidatePendingSessionRequests } = await import('../api/index')
+    token.setToken(testAccessToken({ uid: 7 }))
+    token.setRefreshToken('old-refresh')
+    const newActor = testAccessToken({ uid: 8 })
+    const expiredSession = { accessToken: testAccessToken({ uid: 7, jti: 'late' }), refreshToken: 'late-refresh' }
+    let finish!: () => void
+    const gate = new Promise<void>(resolve => { finish = resolve })
+    const localRefresh = vi.spyOn(axios, 'post').mockImplementationOnce(async () => {
+      await gate
+      return { data: expiredSession }
+    })
+    if (source === 'parent') {
+      vi.mocked(token.requestParentTokenRefresh).mockImplementationOnce(async () => {
+        await gate
+        return expiredSession
+      })
+    }
+    const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) => {
+      throw Object.assign(new Error('Unauthorized'), { config, response: { status: 401 } })
+    })
+    const pending = mainApi.get('/test', { adapter })
+    await vi.waitFor(() => expect(source === 'parent' ? token.requestParentTokenRefresh : localRefresh).toHaveBeenCalled())
+    invalidatePendingSessionRequests()
+    token.removeAllTokens()
+    token.setToken(newActor)
+    token.setRefreshToken('new-refresh')
+    finish()
+    await expect(pending).rejects.toThrow('Session changed')
+    expect(adapter).toHaveBeenCalledOnce()
+    expect(token.getToken()).toBe(newActor)
+    expect(token.getRefreshToken()).toBe('new-refresh')
+    if (source === 'parent') expect(localRefresh).not.toHaveBeenCalled()
+  })
+
+  it('discards late response headers without repeating a read after logout', async () => {
+    const token = await import('../utils/token')
+    const { default: legacy, identityPluginUserApi, getPluginUsers, invalidatePendingSessionRequests } = await import('../api/index')
+    token.setToken(testAccessToken())
+    const fallback = vi.spyOn(legacy, 'get').mockRejectedValue(new Error('Unexpected fallback'))
+    const original = identityPluginUserApi.defaults.adapter
+    identityPluginUserApi.defaults.adapter = async config => {
+      invalidatePendingSessionRequests()
+      token.removeAllTokens()
+      return { status: 200, statusText: 'OK', config, headers: { 'x-refresh-token': 'late-refresh' }, data: {} }
+    }
+    try {
+      await expect(getPluginUsers()).rejects.toThrow('Session changed')
+      expect(token.getToken()).toBeNull()
+      expect(token.getRefreshToken()).toBeNull()
+      expect(fallback).not.toHaveBeenCalled()
+    } finally {
+      identityPluginUserApi.defaults.adapter = original
+    }
+  })
+
   it('does not replay a rejected write after the host switches accounts', async () => {
     const tokenModule = await import('../utils/token')
     const { identityPluginUserApi, updatePluginUser } = await import('../api/index')
@@ -230,6 +288,51 @@ describe('Preservation', () => {
       expect(localStorage.getItem('user-mgmt-token')).toBe(otherActor)
     } finally {
       identityPluginUserApi.defaults.adapter = originalAdapter
+    }
+  })
+
+  it('checks first reads and writes even before the cross-tab storage event arrives', async () => {
+    const token = await import('../utils/token')
+    const { mainApi, invalidatePendingSessionRequests } = await import('../api/index')
+    const initial = testAccessToken({ uid: 7 })
+    invalidatePendingSessionRequests(initial)
+    const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) =>
+      ({ status: 200, statusText: 'OK', data: {}, headers: {}, config }))
+    try {
+      token.setToken(testAccessToken({ uid: 8 }))
+      await expect(mainApi.get('/test', { adapter })).rejects.toThrow('Session changed')
+      await expect(mainApi.post('/test', {}, { adapter })).rejects.toThrow('Session changed')
+      expect(adapter).not.toHaveBeenCalled()
+      const refreshed = testAccessToken({ uid: 7, jti: 'same-actor' })
+      token.setToken(refreshed)
+      await mainApi.post('/test', {}, { adapter })
+      expect(adapter).toHaveBeenCalledOnce()
+      expect(adapter.mock.calls[0][0].headers.Authorization).toBe(`Bearer ${refreshed}`)
+    } finally {
+      invalidatePendingSessionRequests()
+    }
+  })
+
+  it('blocks trailing protected reads after DESTROY while public registration stays anonymous', async () => {
+    const token = await import('../utils/token')
+    const { default: legacy, mainApi, invalidatePendingSessionRequests } = await import('../api/index')
+    const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) =>
+      ({ status: 200, statusText: 'OK', data: {}, headers: {}, config }))
+    invalidatePendingSessionRequests(null)
+    try {
+      await expect(mainApi.get('/plugin/verify-token', { adapter })).rejects.toThrow('Session changed')
+      expect(adapter).not.toHaveBeenCalled()
+      await legacy.get('/check-invitation', { adapter })
+      await legacy.post('/register-send-code', {}, { adapter })
+      await legacy.post('/register', {}, { adapter })
+      expect(adapter).toHaveBeenCalledTimes(3)
+      for (const [config] of adapter.mock.calls) {
+        expect(config.headers.Authorization).toBeUndefined()
+        if (config.method === 'post') expect(config.headers.get('Idempotency-Key')).toBeTruthy()
+      }
+      expect(token.requestParentTokenRefresh).not.toHaveBeenCalled()
+    } finally {
+      invalidatePendingSessionRequests()
     }
   })
 

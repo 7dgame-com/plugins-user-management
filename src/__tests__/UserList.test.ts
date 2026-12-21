@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, inject, provide, type ComputedRef } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import UserList from '../views/UserList.vue'
 
 const TABLE_ROWS_KEY = Symbol('tableRows')
@@ -24,6 +24,7 @@ vi.mock('vue-i18n', () => ({
 vi.mock('element-plus', () => ({
   ElMessage: {
     error: messageError,
+    success: vi.fn(),
   },
 }))
 
@@ -51,14 +52,14 @@ const ElTableStub = defineComponent({
 })
 
 const ElTableColumnStub = defineComponent({
-  props: ['prop'],
+  props: ['prop', 'fixed'],
   setup(props, { slots }) {
     const rows = inject<ComputedRef<any[]>>(TABLE_ROWS_KEY, computed(() => []))
 
     return () =>
       h(
         'div',
-        { class: 'el-table-column-stub', 'data-prop': props.prop || '' },
+        { class: 'el-table-column-stub', 'data-prop': props.prop || '', 'data-fixed': props.fixed || undefined },
         rows.value.map((row, index) =>
           h(
             'div',
@@ -140,8 +141,15 @@ function mountPage() {
         ElTag: ElTagStub,
         ElPagination: ElPaginationStub,
         ElIcon: passthroughStub,
-        ElSelect: passthroughStub,
-        ElOption: passthroughStub,
+        ElSelect: {
+          props: ['modelValue', 'disabled'],
+          emits: ['change'],
+          template: '<select :value="modelValue" :disabled="disabled" @change="$emit(`change`, $event.target.value)"><slot /></select>',
+        },
+        ElOption: {
+          props: ['value', 'label'],
+          template: '<option :value="value">{{ label }}</option>',
+        },
         ElPopconfirm: passthroughStub,
         ElTooltip: passthroughStub,
         Search: true,
@@ -153,6 +161,8 @@ function mountPage() {
 }
 
 describe('UserList', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   beforeEach(() => {
     apiGet.mockReset()
     changePluginUserRole.mockReset()
@@ -164,6 +174,68 @@ describe('UserList', () => {
     allowedActions.add('list-users')
 
     verifyCurrentToken.mockResolvedValue({ data: { data: { id: 99, roles: ['root'] } } })
+  })
+
+  it('unpins actions on an iframe resize and completes an inline role change with a fresh read', async () => {
+    let resize!: (width: number) => void
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = width => callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+      observe = observe
+      disconnect = disconnect
+    })
+    allowedActions.add('change-role')
+    const initial = buildListResponse([])
+    initial.data.data[0].roles = ['manager', 'user']
+    const updated = buildListResponse([])
+    updated.data.data[0].roles = ['user']
+    apiGet.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+    let confirm!: () => void
+    changePluginUserRole.mockImplementationOnce(() => new Promise(resolve => {
+      confirm = () => resolve({ data: { code: 0 } })
+    }))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(observe).toHaveBeenCalledWith(wrapper.get('.table-card').element)
+    const actions = () => wrapper.get('[data-prop=""]')
+    resize(1440)
+    await flushPromises()
+    expect(actions().attributes('data-fixed')).toBe('right')
+    for (const width of [1024, 350]) {
+      resize(width)
+      await flushPromises()
+      expect(actions().attributes('data-fixed')).toBeUndefined()
+    }
+    const role = wrapper.get('[data-prop="roles"] select')
+    expect(role.element).toHaveProperty('value', 'manager')
+    await role.setValue('user')
+    expect(changePluginUserRole).toHaveBeenCalledExactlyOnceWith(1, 'user', ['manager', 'user'])
+    expect(role.attributes('disabled')).toBeDefined()
+    confirm()
+    await flushPromises()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(role.element).toHaveProperty('value', 'user')
+    expect(role.attributes('disabled')).toBeUndefined()
+    resize(1400)
+    await flushPromises()
+    expect(actions().attributes('data-fixed')).toBe('right')
+    wrapper.unmount()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('keeps root rows protected even when the table has no resize observer', async () => {
+    allowedActions.add('change-role')
+    const response = buildListResponse([])
+    response.data.data[0].roles = ['root']
+    apiGet.mockResolvedValue(response)
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-prop=""]').attributes('data-fixed')).toBeUndefined()
+    expect(wrapper.find('[data-prop="roles"] select').exists()).toBe(false)
+    expect(wrapper.text()).toContain('受保护')
   })
 
   it('renders organization titles from the user list payload', async () => {

@@ -89,6 +89,7 @@ export default {
       createSuccess: '作成しました',
       writeUnknown: '処理結果を確認できません。再送する前に最新の情報を確認してください。',
       profileSaved: 'プロフィールは保存されました。ロールの変更は未確認です。',
+      rolePending: 'ロールの変更は未確認です。',
       retryRole: 'ロールの変更のみ再試行',
       checkRole: '現在のロールを確認',
       roleConflict: '別の操作でロールが変更されました。プロフィールを開き直してください。',

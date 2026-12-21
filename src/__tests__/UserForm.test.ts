@@ -92,12 +92,12 @@ const ElInputStub = defineComponent({
 
 const ElSelectStub = defineComponent({
   inheritAttrs: false,
-  props: ['modelValue', 'multiple', 'disabled', 'loading'],
+  props: { modelValue: null, multiple: Boolean, disabled: Boolean, loading: Boolean },
   emits: ['update:modelValue'],
-  methods: {
-    normalizeValue(value: string) {
-      const numericValue = Number(value)
-      return Number.isNaN(numericValue) ? value : numericValue
+  computed: {
+    selected: {
+      get() { return this.modelValue },
+      set(value: unknown) { this.$emit('update:modelValue', value) },
     },
   },
   template: `
@@ -105,12 +105,7 @@ const ElSelectStub = defineComponent({
       v-bind="$attrs"
       :multiple="multiple"
       :disabled="disabled"
-      @change="$emit(
-        'update:modelValue',
-        multiple
-          ? Array.from($event.target.selectedOptions).map((option) => normalizeValue(option.value))
-          : normalizeValue($event.target.value)
-      )"
+      v-model="selected"
     >
       <slot />
     </select>
@@ -350,6 +345,7 @@ describe('UserForm', () => {
     const wrapper = mountForm()
     await flushPromises()
 
+    await wrapper.findAll('input')[1].setValue('Edited')
     await (wrapper.vm as any).handleSubmit()
     await flushPromises()
 
@@ -408,6 +404,7 @@ describe('UserForm', () => {
     expect(messageError).toHaveBeenCalled()
     expect(wrapper.get('[data-testid="organization-select"]').attributes('disabled')).toBeDefined()
 
+    await wrapper.findAll('input')[1].setValue('Edited')
     await (wrapper.vm as any).handleSubmit()
     await flushPromises()
 
@@ -467,28 +464,97 @@ describe('UserForm', () => {
     expect(push).not.toHaveBeenCalled()
   })
 
-  function prepareEditor(roles = ['user']) {
+  function prepareEditor(roles = ['user'], overrides: Record<string, unknown> = {}) {
     routeState.params = { id: '42' }
     verifyCurrentToken.mockResolvedValue({ data: { data: { id: 7, roles: ['root'] } } })
     apiGet.mockResolvedValue({ data: { data: {
-      id: 42, nickname: 'Saved', roles, organizations: [{ id: 1 }], status: 10,
+      id: 42, username: 'alice', nickname: 'Saved', roles, organizations: [{ id: 1 }], status: 10,
+      ...overrides,
     } } })
   }
 
-  it('omits untouched organizations and submits an explicit clear with its old set', async () => {
+  it('skips an unchanged edit and sends only the explicit organization clear and its old set', async () => {
     prepareEditor()
     const first = mountForm()
     await flushPromises()
-    await (first.vm as any).handleSubmit()
-    expect(updatePluginUser.mock.calls[0][0]).not.toHaveProperty('organization_ids')
+    await first.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).not.toHaveBeenCalled()
+    expect(changePluginUserRole).not.toHaveBeenCalled()
+    expect(messageSuccess).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith('/users')
     first.unmount()
     const second = mountForm()
     await flushPromises()
-    ;(second.vm as any).form.organization_ids = []
-    await (second.vm as any).handleSubmit()
-    expect(updatePluginUser.mock.calls[1][0]).toMatchObject({
-      organization_ids: [], expected_organization_ids: [1],
+    await second.get('[data-testid="organization-select"]').setValue([])
+    await second.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).toHaveBeenCalledExactlyOnceWith({
+      id: '42', organization_ids: [], expected_organization_ids: [1],
     })
+  })
+
+  it.each([null, '', 'alice'])('disables a user without writing back the displayed nickname %j', async nickname => {
+    prepareEditor(['user'], { nickname, email: null })
+    const wrapper = mountForm()
+    await flushPromises()
+    await wrapper.findAll('select')[0].setValue('0')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).toHaveBeenCalledExactlyOnceWith({ id: '42', status: 0 })
+  })
+
+  it('does not reactivate a user from a stale profile when replacing organizations', async () => {
+    prepareEditor(['user'], { nickname: 'alice', email: null, status: 10 })
+    const wrapper = mountForm()
+    await flushPromises()
+    // The account is now disabled elsewhere. Returning a field to its initial
+    // value must not count as an explicit request to restore that field.
+    await wrapper.findAll('select')[0].setValue('0')
+    await wrapper.findAll('select')[0].setValue('10')
+    await wrapper.get('[data-testid="organization-select"]').setValue(['1', '2'])
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).toHaveBeenCalledExactlyOnceWith({
+      id: '42', organization_ids: [1, 2], expected_organization_ids: [1],
+    })
+  })
+
+  it('keeps explicit clears and an intentional reactivation', async () => {
+    prepareEditor(['user'], { email: 'alice@example.com', status: 0 })
+    const wrapper = mountForm()
+    await flushPromises()
+    const inputs = wrapper.findAll('input')
+    await inputs[1].setValue('')
+    await inputs[2].setValue('')
+    await wrapper.findAll('select')[0].setValue('10')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).toHaveBeenCalledExactlyOnceWith({
+      id: '42', nickname: '', email: '', status: 10,
+    })
+  })
+
+  it('retries a role-only edit without submitting an empty profile or claiming it was saved', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    changePluginUserRole.mockRejectedValueOnce({ response: { status: 503 } })
+    await wrapper.findAll('select')[1].setValue('manager')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(changePluginUserRole).toHaveBeenCalledExactlyOnceWith('42', 'manager', ['user'], expect.any(String))
+    expect(wrapper.text()).toContain('user.messages.rolePending')
+    expect(wrapper.text()).not.toContain('user.messages.profileSaved')
+    wrapper.unmount()
+    const refreshed = mountForm()
+    await flushPromises()
+    expect(refreshed.text()).toContain('user.messages.rolePending')
+    await refreshed.get('[data-testid="retry-role"]').trigger('click')
+    await flushPromises()
+    expect(changePluginUserRole.mock.calls[1]).toEqual(changePluginUserRole.mock.calls[0])
+    expect(updatePluginUser).not.toHaveBeenCalled()
+    expect(messageSuccess).toHaveBeenCalledOnce()
   })
 
   it('rejects a second save after a lost profile response', async () => {
@@ -496,6 +562,7 @@ describe('UserForm', () => {
     const wrapper = mountForm()
     await flushPromises()
     updatePluginUser.mockRejectedValueOnce({ response: { status: 503 } })
+    await wrapper.findAll('input')[1].setValue('Edited')
     ;(wrapper.vm as any).form.role = 'admin'
     await (wrapper.vm as any).handleSubmit()
     await (wrapper.vm as any).handleSubmit()
@@ -503,6 +570,43 @@ describe('UserForm', () => {
     expect(updatePluginUser).toHaveBeenCalledTimes(1)
     expect(changePluginUserRole).not.toHaveBeenCalled()
     expect(messageSuccess).not.toHaveBeenCalled()
+  })
+
+  it('does not submit a previous user after the target changes during validation', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    let finish!: (valid: boolean) => void
+    validateForm.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.findAll('input')[1].setValue('Changed')
+    await wrapper.get('form').trigger('submit')
+    routeState.params = { id: '43' }
+    finish(true)
+    await flushPromises()
+    expect(updatePluginUser).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it.each(['navigation', 'unmount'])('does not follow a late profile save with another role write after %s', async action => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    let finish!: () => void
+    updatePluginUser.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ data: { code: 0 } })
+    }))
+    await wrapper.findAll('input')[1].setValue('Changed')
+    await wrapper.findAll('select')[1].setValue('manager')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(updatePluginUser).toHaveBeenCalledExactlyOnceWith({ id: '42', nickname: 'Changed' })
+    if (action === 'navigation') routeState.params = { id: '43' }
+    else wrapper.unmount()
+    finish()
+    await flushPromises()
+    expect(changePluginUserRole).not.toHaveBeenCalled()
+    expect(push).not.toHaveBeenCalled()
+    expect(sessionStorage.length).toBe(0)
   })
 
   it('persists a partial save without credentials and retries only the role with the initial key', async () => {

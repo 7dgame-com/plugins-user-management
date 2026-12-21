@@ -74,6 +74,13 @@ export function getTokenActorSubject(token: string | null | undefined): string |
     : null
 }
 
+function sessionVersion(token: string): number | null {
+  const payload = decodeTokenPayload(token)
+  if (!payload) return null
+  const version = payload.session_version === undefined ? 0 : payload.session_version
+  return typeof version === 'number' && Number.isSafeInteger(version) && version >= 0 ? version : null
+}
+
 export function isFreshAccessToken(
   token: string | null | undefined,
   nowMs = Date.now()
@@ -113,10 +120,7 @@ export function isUsableRefreshedToken(
 
   if (!currentToken) return true
 
-  const currentSubject = getTokenActorSubject(currentToken)
-  if (!currentSubject) return false
-
-  return getTokenActorSubject(nextToken) === currentSubject
+  return haveSameTokenActor(currentToken, nextToken)
 }
 
 export function haveSameTokenActor(
@@ -128,7 +132,9 @@ export function haveSameTokenActor(
 
   const currentSubject = getTokenActorSubject(currentToken)
   const nextSubject = getTokenActorSubject(nextToken)
-  return currentSubject !== null && currentSubject === nextSubject
+  if (currentSubject === null || currentSubject !== nextSubject) return false
+  const version = sessionVersion(currentToken)
+  return version !== null && version === sessionVersion(nextToken)
 }
 
 /**

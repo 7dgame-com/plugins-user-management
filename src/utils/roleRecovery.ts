@@ -2,6 +2,7 @@
 // a manual retry after checking both the current actor and the target roles.
 export interface PendingRole {
   role: string
+  roleOnly?: boolean
   expectedRoles: string[]
   correlationId: string
   createdAt: number

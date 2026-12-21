@@ -129,6 +129,14 @@ describe('Preservation', () => {
     expect(isUsableRefreshedToken(currentToken, expiredToken, nowMs)).toBe(false)
   })
 
+  it('allows a legacy version zero refresh but rejects a revoked session of the same uid', () => {
+    const current = testJwt({ uid: 7, exp: 2_000_000_060 })
+    const refreshed = testJwt({ uid: 7, exp: 2_000_000_090, session_version: 0 })
+    const relogin = testJwt({ uid: 7, exp: 2_000_000_090, session_version: 1 })
+    expect(isUsableRefreshedToken(current, refreshed, 2_000_000_000_000)).toBe(true)
+    expect(isUsableRefreshedToken(current, relogin, 2_000_000_000_000)).toBe(false)
+  })
+
   it('accepts a new fresh token only for the same actor when the current actor is known', () => {
     const nowMs = 2_000_000_000_000
     const currentToken = testJwt({ uid: 3, exp: 2_000_000_060, jti: 'before' })

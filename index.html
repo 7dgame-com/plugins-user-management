@@ -17,10 +17,18 @@
       if (!inIframe) return;
       window.addEventListener('message', function earlyHandler(event) {
         if (event.source !== window.parent) return;
+        // Vue deletes this slot when it takes over the handshake.
+        if (window.__EARLY_INIT_PAYLOAD__ === undefined) {
+          window.removeEventListener('message', earlyHandler);
+          return;
+        }
         var data = event.data || {};
-        if (data.type === 'INIT' && data.payload && data.payload.token) {
-          window.__EARLY_INIT_PAYLOAD__ = data.payload;
-          localStorage.setItem('user-mgmt-token', data.payload.token);
+        if (data.type === 'DESTROY') window.__EARLY_INIT_PAYLOAD__ = null;
+        if (data.type === 'INIT' || data.type === 'TOKEN_UPDATE') {
+          window.__EARLY_INIT_PAYLOAD__ = data.payload || null;
+          if (data.payload && data.payload.token) {
+            localStorage.setItem('user-mgmt-token', data.payload.token);
+          }
         }
       });
       // 从 URL 参数初始化主题

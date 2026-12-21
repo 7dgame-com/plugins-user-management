@@ -24,7 +24,7 @@
     </div>
 
     <!-- 用户表格 -->
-    <div class="table-card responsive-table-surface">
+    <div ref="tableCard" class="table-card responsive-table-surface">
       <el-table :data="users" v-loading="loading" stripe @sort-change="handleSortChange">
         <el-table-column prop="id" label="ID" width="80" sortable="custom" />
         <el-table-column prop="username" :label="t('user.username')" min-width="140" sortable="custom" />
@@ -72,7 +72,12 @@
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
-        <el-table-column v-if="can('list-users') || can('update-user') || can('delete-user')" :label="t('common.actions')" width="240" fixed="right">
+        <el-table-column
+          v-if="can('list-users') || can('update-user') || can('delete-user')"
+          :label="t('common.actions')"
+          width="240"
+          :fixed="pinActions ? 'right' : false"
+        >
           <template #default="{ row }">
             <el-button v-if="can('list-users')" link type="primary" @click="openLoginAudit(row)">
               <el-icon><Clock /></el-icon>
@@ -180,7 +185,7 @@
 <script setup lang="ts">
 import { globalRoles } from '../utils/roleRecovery'
 import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { Search, Plus, Clock } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -200,6 +205,10 @@ const { t } = useI18n()
 const ROLE_PRIORITY: Record<string, number> = { root: 4, admin: 3, manager: 2, user: 1 }
 
 const { can } = usePermissions()
+
+const tableCard = ref<HTMLElement | null>(null)
+const pinActions = ref(false)
+let tableObserver: ResizeObserver | undefined
 
 const users = ref<any[]>([])
 const loading = ref(false)
@@ -367,9 +376,19 @@ function formatDateTime(value?: string | null) {
 }
 
 onMounted(() => {
+  // Keep the whole role selector (940px through that column) clear of the
+  // 240px action column and scrollbar, including after the host resizes its iframe.
+  if (tableCard.value && typeof ResizeObserver !== 'undefined') {
+    tableObserver = new ResizeObserver(([entry]) => {
+      pinActions.value = entry.contentRect.width >= 1200
+    })
+    tableObserver.observe(tableCard.value)
+  }
   fetchCurrentUser()
   fetchUsers()
 })
+
+onBeforeUnmount(() => tableObserver?.disconnect())
 </script>
 
 <style scoped>

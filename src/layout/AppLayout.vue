@@ -96,7 +96,7 @@
         <div v-else-if="loaded && !hasAny()" class="no-permission">
           <el-empty description="此插件目前仅对 root 用户开放" />
         </div>
-        <router-view v-else />
+        <router-view v-else :key="$route.path" />
       </main>
     </div>
   </div>
