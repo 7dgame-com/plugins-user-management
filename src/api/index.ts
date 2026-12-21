@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { createPluginUserWriteIdempotencyKey } from '../utils/writeId'
 import type { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import {
   getToken,
@@ -8,6 +9,7 @@ import {
   requestParentTokenRefresh,
   getRefreshToken,
   setRefreshToken,
+  haveSameTokenActor,
   isUsableRefreshedToken
 } from '../utils/token'
 
@@ -153,7 +155,14 @@ async function getRequestToken(): Promise<string | null> {
 function setupInterceptors(instance: ReturnType<typeof axios.create>) {
   // Request: 注入 Authorization header
   instance.interceptors.request.use(async (config) => {
+    if (config.method === 'post' && !config.headers.has('Idempotency-Key')) {
+      config.headers.set('Idempotency-Key', createPluginUserWriteIdempotencyKey())
+    }
     const token = await getRequestToken()
+    if (config.method === 'post' && (config as { _retry?: boolean })._retry &&
+        !haveSameTokenActor(accessTokenFromAuthorization(config.headers.Authorization), token)) {
+      throw new Error('Session changed. Reload before submitting again.')
+    }
     if (token) config.headers.Authorization = `Bearer ${token}`
     return config
   })
@@ -175,7 +184,12 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
       }
 
       const staleToken = accessTokenFromAuthorization(originalRequest.headers.Authorization)
-      const alreadyUpdatedToken = acceptRefreshedToken(staleToken, getToken())
+      const currentToken = getToken()
+      if (originalRequest.method === 'post' && !haveSameTokenActor(staleToken, currentToken)) {
+        // A different host session must never acquire a queued write.
+        return Promise.reject(err)
+      }
+      const alreadyUpdatedToken = acceptRefreshedToken(staleToken, currentToken)
       if (alreadyUpdatedToken) {
         originalRequest._retry = true
         originalRequest.headers.Authorization = `Bearer ${alreadyUpdatedToken}`
@@ -186,6 +200,7 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
         return new Promise<string>((resolve, reject) => {
           failedQueue.push({ resolve, reject })
         }).then((newToken) => {
+          if (!isUsableRefreshedToken(staleToken, newToken)) return Promise.reject(err)
           originalRequest.headers.Authorization = `Bearer ${newToken}`
           originalRequest._retry = true
           return instance(originalRequest)
@@ -325,8 +340,16 @@ export function deletePluginUser(id: string | number): Promise<{ data: any }> {
   return postPluginUserWrite('/delete-user', { id })
 }
 
-export function changePluginUserRole(id: string | number, role: string): Promise<{ data: any }> {
-  return postPluginUserWrite('/change-role', { id, role })
+export function changePluginUserRole(
+  id: string | number,
+  role: string,
+  expectedRoles?: string[],
+  correlationId?: string
+): Promise<{ data: any }> {
+  const payload = { id, role, ...(expectedRoles && { expected_roles: expectedRoles }) }
+  return postPluginUserWrite('/change-role', payload, correlationId
+    ? { headers: { 'X-Identity-IAM-Role-Write-Correlation': correlationId } }
+    : undefined)
 }
 
 export interface RoleWriteDecisionPreview {
@@ -380,6 +403,7 @@ export interface GuardedRoleWriteReplay {
   actorFingerprint: string
   targetId: number
   role: 'user' | 'manager' | 'admin'
+  expectedRoles?: string[]
   idempotencyKey: string
   armedAt: string
   expiresAt: string
@@ -557,6 +581,7 @@ export async function replayLastGuardedRoleWrite(): Promise<{
   const response = await identityPluginUserApi.post('/change-role', {
     id: replay.targetId,
     role: replay.role,
+    ...(replay.expectedRoles && { expected_roles: replay.expectedRoles }),
   }, {
     headers: replay.mode === 'dual-write'
       ? guardedRoleWriteHeaders(armedCanary!)
@@ -679,7 +704,7 @@ function postPluginUserWrite(
       clearArmedRoleWriteCanary()
       return Promise.reject(err)
     }
-    if (shouldFallbackToLegacyPluginUserWrite(err)) {
+    if (shouldFallbackToLegacyPluginUserWrite(err, path)) {
       return userApi.post(path, payload, requestConfig).then((response) => {
         if (path === '/change-role') {
           recordRoleWriteEvidence(response, {
@@ -916,6 +941,7 @@ function rememberRoleWriteReplay(
     actorFingerprint,
     targetId,
     role,
+    ...(Array.isArray(body?.expected_roles) && { expectedRoles: body.expected_roles }),
     idempotencyKey: roleWriteIdempotencyKey(correlationId),
     armedAt,
     expiresAt,
@@ -928,6 +954,7 @@ function isValidGuardedRoleWriteReplay(replay: GuardedRoleWriteReplay | null): r
   if (!/^[a-f0-9]{16}$/.test(replay.actorFingerprint)) return false
   if (!Number.isInteger(replay.targetId) || replay.targetId <= 0) return false
   if (!isReplayableRole(replay.role)) return false
+  if (replay.expectedRoles && (!Array.isArray(replay.expectedRoles) || !replay.expectedRoles.every(isReplayableRole))) return false
   if (replay.idempotencyKey !== roleWriteIdempotencyKey(replay.correlationId)) return false
 
   const armedAt = Date.parse(replay.armedAt)
@@ -1002,21 +1029,6 @@ function createRoleWriteCorrelationId(): string {
   return `role-write-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`
 }
 
-function createPluginUserWriteIdempotencyKey(): string {
-  const webCrypto = globalThis.crypto
-  if (typeof webCrypto?.randomUUID === 'function') {
-    return webCrypto.randomUUID()
-  }
-  if (typeof webCrypto?.getRandomValues === 'function') {
-    const bytes = webCrypto.getRandomValues(new Uint8Array(16))
-    bytes[6] = (bytes[6] & 0x0f) | 0x40
-    bytes[8] = (bytes[8] & 0x3f) | 0x80
-    const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0'))
-    return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10).join('')}`
-  }
-  throw new Error('Secure random generation is unavailable. Refresh the page or upgrade your browser before retrying.')
-}
-
 function shouldFallbackToLegacyPluginUser(err: AxiosError): boolean {
   if (!err.response) {
     return true
@@ -1024,7 +1036,7 @@ function shouldFallbackToLegacyPluginUser(err: AxiosError): boolean {
   return [401, 404, 502, 503, 504].includes(err.response.status)
 }
 
-function shouldFallbackToLegacyPluginUserWrite(err: AxiosError): boolean {
+function shouldFallbackToLegacyPluginUserWrite(err: AxiosError, path: string): boolean {
   const response = err.response
   if (!response || response.status !== 404) {
     return false
@@ -1040,12 +1052,7 @@ function shouldFallbackToLegacyPluginUserWrite(err: AxiosError): boolean {
     return false
   }
 
-  const message = typeof data?.message === 'string' ? data.message : ''
-  if (message.startsWith('Cannot POST /v1/plugin-user/')) {
-    return true
-  }
-
-  return typeof data === 'string' || data == null
+  return data?.message === 'Cannot POST /v1/plugin-user' + path
 }
 
 export interface OrganizationItem {

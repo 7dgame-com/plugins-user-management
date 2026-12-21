@@ -108,6 +108,7 @@ generate_lb_config() {
 
         rewrite ^${LOC_PATH}(.*)\$ /\$1 break;
         proxy_pass ${url};
+        proxy_next_upstream off;
 
         # HTTPS 上游：启用 SNI
         proxy_ssl_server_name on;
@@ -119,7 +120,7 @@ generate_lb_config() {
         add_header X-Upstream-Addr \$upstream_addr always;
         add_header 'Access-Control-Allow-Origin' '*' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
-        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key' always;
+        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key,X-Identity-IAM-Role-Write-Correlation,X-Identity-IAM-Role-Write-Require-Dual-Write' always;
 
         # 超时配置
         proxy_connect_timeout 5s;
@@ -260,6 +261,12 @@ map \$${PREFIX_NAME}_pool \$${PREFIX_NAME}_fb_host {"
             return 204;
         }
 
+        proxy_next_upstream off;
+        proxy_intercept_errors on;
+        if (\$allow_identity_failover) {
+            error_page 502 503 504 = @${PREFIX_NAME}_failover;
+        }
+
         rewrite ^${LOC_PATH}(.*)\$ /\$1 break;
         proxy_pass \$${PREFIX_NAME}_backend_url;
 
@@ -273,16 +280,13 @@ map \$${PREFIX_NAME}_pool \$${PREFIX_NAME}_fb_host {"
         add_header X-Upstream-Addr \$upstream_addr always;
         add_header 'Access-Control-Allow-Origin' '*' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
-        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key' always;
+        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key,X-Identity-IAM-Role-Write-Correlation,X-Identity-IAM-Role-Write-Require-Dual-Write' always;
 
         # 超时配置（快速失败以便切 failover）
         proxy_connect_timeout 5s;
         proxy_read_timeout 120s;
         proxy_send_timeout 120s;
 
-        # Failover 到环形下一个后端
-        proxy_intercept_errors on;
-        error_page 502 503 504 = @${PREFIX_NAME}_failover;
     }
 
     # ============ 反向代理 - ${LOC_PATH} Failover ============
@@ -300,7 +304,7 @@ map \$${PREFIX_NAME}_pool \$${PREFIX_NAME}_fb_host {"
         add_header X-Upstream-Addr \$upstream_addr always;
         add_header 'Access-Control-Allow-Origin' '*' always;
         add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
-        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key' always;
+        add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key,X-Identity-IAM-Role-Write-Correlation,X-Identity-IAM-Role-Write-Require-Dual-Write' always;
 
         # 超时配置
         proxy_connect_timeout 5s;

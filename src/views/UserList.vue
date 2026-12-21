@@ -52,6 +52,7 @@
             <el-select
               v-if="can('change-role') && canChangeRole(row) && !isRootUser(row)"
               :model-value="getHighestRole(row.roles)"
+              :disabled="updatingUsers.has(row.id)"
               size="small"
               @change="(val: string) => handleRoleChange(row, val)"
             >
@@ -177,6 +178,8 @@
 </template>
 
 <script setup lang="ts">
+import { globalRoles } from '../utils/roleRecovery'
+import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
 import { ref, computed, onMounted } from 'vue'
 import { Search, Plus, Clock } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -200,6 +203,7 @@ const { can } = usePermissions()
 
 const users = ref<any[]>([])
 const loading = ref(false)
+const updatingUsers = ref(new Set<number>())
 const search = ref('')
 const statusFilter = ref<number | undefined>()
 const page = ref(1)
@@ -292,12 +296,17 @@ async function handleRoleChange(row: any, newRole: string) {
     ElMessage.error(t('user.messages.rootRoleNotAllowed', '不允许将用户设置为 root 角色'))
     return
   }
+  if (updatingUsers.value.has(row.id)) return
+  updatingUsers.value.add(row.id)
   try {
-    await changePluginUserRole(row.id, newRole)
+    const { data } = await changePluginUserRole(row.id, newRole, globalRoles(row.roles ?? []))
+    assertPluginUserWriteSucceeded({ data }, t('user.messages.operationFailed'))
     ElMessage.success(t('user.messages.roleChangeSuccess'))
-    fetchUsers()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('user.messages.roleChangeFailed'))
+    ElMessage.error(isUnconfirmedWrite(err) ? t('user.messages.writeUnknown') : err.response?.data?.message || t('user.messages.roleChangeFailed'))
+  } finally {
+    await fetchUsers()
+    updatingUsers.value.delete(row.id)
   }
 }
 
@@ -307,12 +316,17 @@ async function handleDelete(id: number) {
     return
   }
 
+  if (updatingUsers.value.has(id)) return
+  updatingUsers.value.add(id)
   try {
-    await deletePluginUser(id)
+    const { data } = await deletePluginUser(id)
+    assertPluginUserWriteSucceeded({ data }, t('user.messages.operationFailed'))
     ElMessage.success(t('user.messages.deleteSuccess'))
-    fetchUsers()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('user.messages.deleteFailed'))
+    ElMessage.error(isUnconfirmedWrite(err) ? t('user.messages.writeUnknown') : err.response?.data?.message || t('user.messages.deleteFailed'))
+  } finally {
+    await fetchUsers()
+    updatingUsers.value.delete(id)
   }
 }
 

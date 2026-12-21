@@ -2,6 +2,13 @@
 
 # __LB_HTTP_BLOCK__
 
+# A gateway error may arrive after a committed write. Never replay that
+# operation on the other node. $uri is evaluated before stripping the prefix.
+map "$request_method:$uri" $allow_identity_failover {
+    default 1;
+    ~^(POST|PUT|PATCH|DELETE):/api(-auth)?/v1/(auth|user|people|plugin-user|organization|password|email|wechat|plugin-campus/users/password)(/|$) 0;
+}
+
 server {
     listen 80;
     server_name localhost;
@@ -10,7 +17,7 @@ server {
 
     add_header 'Access-Control-Allow-Origin' '*' always;
     add_header 'Access-Control-Allow-Methods' 'GET, POST, PUT, DELETE, OPTIONS' always;
-    add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key' always;
+    add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key,X-Identity-IAM-Role-Write-Correlation,X-Identity-IAM-Role-Write-Require-Dual-Write' always;
 
     # __API_LOCATIONS__
 

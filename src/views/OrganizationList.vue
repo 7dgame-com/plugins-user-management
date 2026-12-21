@@ -51,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -125,6 +126,7 @@ function openEditDialog(organization: OrganizationItem) {
 }
 
 async function handleSubmit() {
+  if (submitting.value) return
   if (!form.title.trim()) {
     ElMessage.error(t('organization.messages.titleRequired'))
     return
@@ -137,23 +139,27 @@ async function handleSubmit() {
 
   submitting.value = true
   try {
-    if (isEdit.value && form.id !== null) {
-      await updateOrganization({
+    const response = isEdit.value && form.id !== null
+      ? await updateOrganization({
         id: form.id,
         title: form.title.trim(),
       })
-    } else {
-      await createOrganization({
+      : await createOrganization({
         title: form.title.trim(),
         name: form.name.trim(),
       })
-    }
-
+    assertPluginUserWriteSucceeded(response, t('common.failed'))
     ElMessage.success(t('common.success'))
     dialogVisible.value = false
     await fetchOrganizations()
-  } catch {
-    ElMessage.error(t('common.failed'))
+  } catch (error) {
+    if (isUnconfirmedWrite(error)) {
+      ElMessage.error(t('user.messages.writeUnknown'))
+      dialogVisible.value = false
+      await fetchOrganizations()
+    } else {
+      ElMessage.error(t('common.failed'))
+    }
   } finally {
     submitting.value = false
   }

@@ -205,4 +205,21 @@ describe('BatchCreateForm', () => {
     expect(batchCreateUsers).not.toHaveBeenCalled()
     expect(messageError).toHaveBeenCalledWith(expect.stringContaining('密码长度需为 8-64 个字符'))
   })
+
+  it.each(['lost', 'incomplete'])('locks duplicate batch submits while validating and after a %s receipt', async (reason) => {
+    if (reason === 'lost') batchCreateUsers.mockRejectedValueOnce({ response: { status: 503 } })
+    else batchCreateUsers.mockResolvedValueOnce({ data: { code: 0 } })
+    const wrapper = mountForm()
+    await flushPromises()
+    const editor = wrapper.vm as any
+    Object.assign(editor.form, {
+      usernameTemplate: 'student_{001}', nicknameTemplate: 'Student {001}',
+      count: 2, password: 'N9#VaultSafe', role: 'user', status: 10,
+    })
+    await Promise.all([editor.handleSubmit(), editor.handleSubmit()])
+    await editor.handleSubmit()
+    expect(batchCreateUsers).toHaveBeenCalledOnce()
+    expect(editor.form.password).toBe('')
+    expect(messageWarning).toHaveBeenCalledWith('user.messages.writeUnknown')
+  })
 })

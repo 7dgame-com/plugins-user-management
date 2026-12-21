@@ -102,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
 import { ref, onMounted } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
@@ -174,23 +175,31 @@ async function fetchInvitations() {
 }
 
 async function createInvitation() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-
+  if (creating.value) return
   creating.value = true
   try {
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!valid) return
     const { data } = await api.post('/create-invitation', {
       quota: form.value.quota,
       expiresIn: form.value.expiresIn,
       note: form.value.note,
     })
+    assertPluginUserWriteSucceeded({ data }, t('invitation.messages.generateFailed'))
+    if (!data.data?.code) throw new Error('Missing invitation code')
     ElMessage.success(t('invitation.messages.generateSuccess'))
     showCreateDialog.value = false
     // 自动复制链接
     await copyLink(data.data.code)
     fetchInvitations()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('invitation.messages.generateFailed'))
+    if (isUnconfirmedWrite(err)) {
+      ElMessage.warning(t('user.messages.writeUnknown'))
+      showCreateDialog.value = false
+      await fetchInvitations()
+    } else {
+      ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('invitation.messages.generateFailed'))
+    }
   } finally {
     creating.value = false
   }
@@ -211,13 +220,20 @@ async function copyLink(code: string) {
   }
 }
 
+const revoking = new Set<string>()
+
 async function revokeInvitation(code: string) {
+  if (revoking.has(code)) return
+  revoking.add(code)
   try {
-    await api.post('/delete-invitation', { code })
+    const response = await api.post('/delete-invitation', { code })
+    assertPluginUserWriteSucceeded(response, t('invitation.messages.revokeFailed'))
     ElMessage.success(t('invitation.messages.revokeSuccess'))
-    fetchInvitations()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('invitation.messages.revokeFailed'))
+    ElMessage.error(isUnconfirmedWrite(err) ? t('user.messages.writeUnknown') : err.response?.data?.message || t('invitation.messages.revokeFailed'))
+  } finally {
+    await fetchInvitations()
+    revoking.delete(code)
   }
 }
 

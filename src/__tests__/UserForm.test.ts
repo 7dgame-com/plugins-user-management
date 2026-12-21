@@ -55,7 +55,7 @@ vi.mock('element-plus', () => ({
 }))
 
 vi.mock('../composables/usePermissions', () => ({
-  usePermissions: () => ({ can: () => false }),
+  usePermissions: () => ({ can: (action: string) => action === 'change-role' }),
 }))
 
 vi.mock('../api', () => ({
@@ -145,6 +145,7 @@ function mountForm() {
 
 describe('UserForm', () => {
   beforeEach(() => {
+    sessionStorage.clear()
     routeState.params = {}
     push.mockReset()
     back.mockReset()
@@ -258,6 +259,7 @@ describe('UserForm', () => {
       id: '42',
       nickname: 'Alice Updated',
       organization_ids: [2],
+      expected_organization_ids: [1],
     }))
     expect(updatePluginUser).toHaveBeenCalledWith(expect.not.objectContaining({
       username: expect.anything(),
@@ -315,7 +317,9 @@ describe('UserForm', () => {
     await (wrapper.vm as any).handleSubmit()
     await flushPromises()
 
-    expect(messageWarning).toHaveBeenCalledWith('user.messages.operationFailed')
+    expect(messageWarning).toHaveBeenCalledWith('user.messages.writeUnknown')
+    await (wrapper.vm as any).handleSubmit()
+    expect(updatePluginUser).toHaveBeenCalledTimes(1)
     expect(messageSuccess).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
   })
@@ -349,7 +353,9 @@ describe('UserForm', () => {
     await (wrapper.vm as any).handleSubmit()
     await flushPromises()
 
-    expect(messageWarning).toHaveBeenCalledWith('user.messages.operationFailed')
+    expect(messageWarning).toHaveBeenCalledWith('user.messages.writeUnknown')
+    await (wrapper.vm as any).handleSubmit()
+    expect(updatePluginUser).toHaveBeenCalledTimes(1)
     expect(messageWarning).not.toHaveBeenCalledWith(expect.stringContaining('manager'))
     expect(messageSuccess).not.toHaveBeenCalled()
     expect(push).not.toHaveBeenCalled()
@@ -459,5 +465,102 @@ describe('UserForm', () => {
       '密码不符合要求：密码长度不能少于 8 个字符；密码必须在大写字母、小写字母、数字、特殊字符中至少包含 3 类'
     )
     expect(push).not.toHaveBeenCalled()
+  })
+
+  function prepareEditor(roles = ['user']) {
+    routeState.params = { id: '42' }
+    verifyCurrentToken.mockResolvedValue({ data: { data: { id: 7, roles: ['root'] } } })
+    apiGet.mockResolvedValue({ data: { data: {
+      id: 42, nickname: 'Saved', roles, organizations: [{ id: 1 }], status: 10,
+    } } })
+  }
+
+  it('omits untouched organizations and submits an explicit clear with its old set', async () => {
+    prepareEditor()
+    const first = mountForm()
+    await flushPromises()
+    await (first.vm as any).handleSubmit()
+    expect(updatePluginUser.mock.calls[0][0]).not.toHaveProperty('organization_ids')
+    first.unmount()
+    const second = mountForm()
+    await flushPromises()
+    ;(second.vm as any).form.organization_ids = []
+    await (second.vm as any).handleSubmit()
+    expect(updatePluginUser.mock.calls[1][0]).toMatchObject({
+      organization_ids: [], expected_organization_ids: [1],
+    })
+  })
+
+  it('rejects a second save after a lost profile response', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    updatePluginUser.mockRejectedValueOnce({ response: { status: 503 } })
+    ;(wrapper.vm as any).form.role = 'admin'
+    await (wrapper.vm as any).handleSubmit()
+    await (wrapper.vm as any).handleSubmit()
+    expect(wrapper.text()).toContain('user.messages.writeUnknown')
+    expect(updatePluginUser).toHaveBeenCalledTimes(1)
+    expect(changePluginUserRole).not.toHaveBeenCalled()
+    expect(messageSuccess).not.toHaveBeenCalled()
+  })
+
+  it('persists a partial save without credentials and retries only the role with the initial key', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    const form = (wrapper.vm as any).form
+    form.role = 'admin'
+    form.password = 'PrivateInput'
+    form.nickname = 'PrivateName'
+    changePluginUserRole.mockResolvedValueOnce({ data: { code: 5001 } })
+    await (wrapper.vm as any).handleSubmit()
+    expect(messageSuccess).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('user.messages.profileSaved')
+    expect(form.nickname).toBe('Saved')
+    expect(form.password).toBe('')
+    expect(JSON.stringify(sessionStorage)).not.toContain('Private')
+    expect(changePluginUserRole).toHaveBeenCalledWith('42', 'admin', ['user'], expect.any(String))
+    wrapper.unmount()
+
+    const refreshed = mountForm()
+    await flushPromises()
+    expect(changePluginUserRole).toHaveBeenCalledTimes(1)
+    await (refreshed.vm as any).handleSubmit()
+    await refreshed.get('[data-testid="retry-role"]').trigger('click')
+    await flushPromises()
+    expect(changePluginUserRole.mock.calls[1]).toEqual(changePluginUserRole.mock.calls[0])
+    expect(updatePluginUser).toHaveBeenCalledTimes(1)
+    expect(messageSuccess).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('checks the committed role after a lost response without sending another write', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    ;(wrapper.vm as any).form.role = 'admin'
+    changePluginUserRole.mockRejectedValueOnce({ response: { status: 503 } })
+    prepareEditor(['user', 'admin'])
+    await (wrapper.vm as any).handleSubmit()
+    expect(messageSuccess).toHaveBeenCalledOnce()
+    expect(sessionStorage.length).toBe(0)
+    expect(changePluginUserRole).toHaveBeenCalledOnce()
+  })
+
+  it('stops a retry when another administrator changed the roles', async () => {
+    prepareEditor()
+    const wrapper = mountForm()
+    await flushPromises()
+    ;(wrapper.vm as any).form.role = 'admin'
+    changePluginUserRole.mockRejectedValueOnce({ response: { status: 503 } })
+    await (wrapper.vm as any).handleSubmit()
+    prepareEditor(['manager', 'user'])
+    await wrapper.get('[data-testid="retry-role"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('user.messages.roleConflict')
+    expect(wrapper.find('[data-testid="retry-role"]').exists()).toBe(false)
+    expect(changePluginUserRole).toHaveBeenCalledOnce()
+    expect(messageSuccess).not.toHaveBeenCalled()
   })
 })

@@ -209,6 +209,30 @@ describe('Preservation', () => {
     }
   })
 
+  it('does not replay a rejected write after the host switches accounts', async () => {
+    const tokenModule = await import('../utils/token')
+    const { identityPluginUserApi, updatePluginUser } = await import('../api/index')
+    localStorage.setItem('user-mgmt-token', testAccessToken({ uid: 24 }))
+    const otherActor = testAccessToken({ uid: 25 })
+    const originalAdapter = identityPluginUserApi.defaults.adapter
+    const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) => {
+      localStorage.setItem('user-mgmt-token', otherActor)
+      throw Object.assign(new Error('Unauthorized'), {
+        response: { status: 401, data: {}, headers: {}, config, statusText: 'Unauthorized' },
+        config, isAxiosError: true,
+      })
+    })
+    identityPluginUserApi.defaults.adapter = adapter
+    try {
+      await expect(updatePluginUser({ id: 29, nickname: 'Manager' })).rejects.toThrow('Unauthorized')
+      expect(adapter).toHaveBeenCalledTimes(1)
+      expect(tokenModule.requestParentTokenRefresh).not.toHaveBeenCalled()
+      expect(localStorage.getItem('user-mgmt-token')).toBe(otherActor)
+    } finally {
+      identityPluginUserApi.defaults.adapter = originalAdapter
+    }
+  })
+
   it('reuses the same write idempotency key when Axios retries after a 401 refresh', async () => {
     const tokenModule = await import('../utils/token')
     const oldToken = testAccessToken({ jti: 'write-refresh-before' })
@@ -426,6 +450,25 @@ describe('Preservation', () => {
     })
     const requestConfig = postSpy.mock.calls[0]?.[2] as AxiosRequestConfig
     expect((requestConfig.headers as Record<string, string>)['Idempotency-Key']).not.toBe('')
+  })
+
+  it.each([undefined, 404, 409, 502, 503, 504])('never repeats an ambiguous write on the other endpoint (%s)', async status => {
+    const { default: legacy, identityPluginUserApi, updatePluginUser } = await import('../api/index')
+    const failure = { response: status ? { status, data: 'error' } : undefined }
+    vi.spyOn(identityPluginUserApi, 'post').mockRejectedValue(failure)
+    const legacyPost = vi.spyOn(legacy, 'post')
+    await expect(updatePluginUser({ id: 1 })).rejects.toBe(failure)
+    expect(legacyPost).not.toHaveBeenCalled()
+  })
+
+  it('uses the same idempotency key and role precondition after a manual retry', async () => {
+    const { identityPluginUserApi, changePluginUserRole } = await import('../api/index')
+    const identity = vi.spyOn(identityPluginUserApi, 'post').mockResolvedValue({ data: { code: 0 } } as any)
+    await changePluginUserRole('2', 'manager', ['user'], 'same-operation')
+    await changePluginUserRole('2', 'manager', ['user'], 'same-operation')
+    expect(identity.mock.calls[0]?.[1]).toEqual({ id: '2', role: 'manager', expected_roles: ['user'] })
+    expect(identity.mock.calls[0]?.[2]?.headers?.['Idempotency-Key']).toBe('role-write-canary:same-operation')
+    expect(identity.mock.calls[1]).toEqual(identity.mock.calls[0])
   })
 
   it('creates a fresh non-empty idempotency key for every updatePluginUser call', async () => {

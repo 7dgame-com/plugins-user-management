@@ -12,6 +12,7 @@ const user = ref<AuthSessionUser | null>(null)
 const loaded = ref(false)
 const loading = ref(false)
 let loadingPromise: Promise<void> | null = null
+let sessionVersion = 0
 
 const isRootUser = computed(() => Array.isArray(user.value?.roles) && user.value.roles.includes('root'))
 const isAdminUser = computed(() => Array.isArray(user.value?.roles) && user.value.roles.includes('admin'))
@@ -38,10 +39,12 @@ export function useAuthSession() {
       return
     }
 
+    const version = ++sessionVersion
     loading.value = true
     loadingPromise = (async () => {
       try {
         const response = await verifyCurrentToken()
+        if (version !== sessionVersion) return
         const responseBody = response.data as { data?: Partial<AuthSessionUser> } | Partial<AuthSessionUser>
         const payload = extractSessionPayload(responseBody)
 
@@ -53,12 +56,15 @@ export function useAuthSession() {
         }
         loaded.value = true
       } catch (error) {
+        if (version !== sessionVersion) return
         user.value = null
         loaded.value = false
         throw error
       } finally {
-        loading.value = false
-        loadingPromise = null
+        if (version === sessionVersion) {
+          loading.value = false
+          loadingPromise = null
+        }
       }
     })()
 

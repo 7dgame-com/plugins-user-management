@@ -206,3 +206,33 @@ export function formatApiError(error: unknown, fallback = '操作失败'): strin
 
   return fallback
 }
+
+export function isUnconfirmedWrite(error: unknown): boolean {
+  const status = getResponseStatus(error)
+  const data = getResponseData(error)
+  return status === undefined || status >= 500 || status === 408 ||
+    (status === 200 && (!isRecord(data) || data.code == null || data.code === '')) ||
+    (status === 409 && (!isRecord(data) || data.code !== 4090))
+}
+
+export function assertPluginUserWriteSucceeded(response: { data?: unknown }, fallback: string): void {
+  const body = isRecord(response?.data) ? response.data : null
+  if (body?.code === 0 || body?.code === '0') return
+
+  const message = typeof body?.message === 'string'
+    ? body.message
+    : fallback
+  const error = Object.assign(new Error(message), {
+    response: {
+      status: 200,
+      // Do not pass an unexpected success-shaped user payload to the generic
+      // validation formatter: it would render username/role/nickname as an
+      // error message and could disclose unrelated response fields.
+      data: {
+        code: body?.code,
+        message,
+      },
+    },
+  })
+  throw error
+}

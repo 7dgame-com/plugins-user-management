@@ -81,7 +81,8 @@
       </div>
 
       <div class="form-actions responsive-actions">
-        <el-button type="primary" :loading="phase === 'submitting'" @click="handleSubmit">
+        <p v-if="writeUnknown" role="status">{{ t('user.messages.writeUnknown') }}</p>
+        <el-button v-else type="primary" :loading="phase === 'submitting'" @click="handleSubmit">
           {{ phase === 'submitting' ? t('user.batch.submitting') : t('user.batch.submit') }}
         </el-button>
         <el-button @click="$router.push('/users')">{{ t('common.cancel') }}</el-button>
@@ -124,6 +125,7 @@
 </template>
 
 <script setup lang="ts">
+import { isUnconfirmedWrite } from '../utils/apiError'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -373,8 +375,14 @@ async function loadOrganizations() {
   }
 }
 
+const writeUnknown = ref(false)
+let validating = false
+
 async function handleSubmit() {
+  if (phase.value !== 'form' || validating || writeUnknown.value) return
+  validating = true
   const valid = await formRef.value?.validate().catch(() => false)
+  validating = false
   if (!valid) return
 
   if (form.role === 'root') {
@@ -405,20 +413,15 @@ async function handleSubmit() {
       organization_ids: [...form.organization_ids],
     })
 
-    if (data.code !== 0) {
-      if (isBatchResultData(data.data)) {
-        resultData.value = data.data
-        phase.value = 'result'
-        showBatchResultMessage(data.data, data.message)
-        return
-      }
-
-      throw new Error(data.message || t('user.messages.operationFailed'))
+    if (isBatchResultData(data?.data)) {
+      resultData.value = data.data
+      phase.value = 'result'
+      showBatchResultMessage(data.data, data.code === 0 ? undefined : data.message)
+      return
     }
-
-    resultData.value = data.data
-    phase.value = 'result'
-    showBatchResultMessage(data.data)
+    if (!Number(data?.code)) throw new Error('Missing batch result')
+    phase.value = 'form'
+    ElMessage.error(data.message || t('user.messages.operationFailed'))
   } catch (err: any) {
     const responseData = err.response?.data
     if (isBatchResultData(responseData?.data)) {
@@ -429,6 +432,12 @@ async function handleSubmit() {
     }
 
     phase.value = 'form'
+    if (isUnconfirmedWrite(err)) {
+      writeUnknown.value = true
+      form.password = ''
+      ElMessage.warning(t('user.messages.writeUnknown'))
+      return
+    }
     const errors = responseData?.errors
     const msg = Array.isArray(errors) && errors.length > 0
       ? errors.join('；')

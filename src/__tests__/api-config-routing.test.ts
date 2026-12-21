@@ -58,7 +58,7 @@ describe('user-management auth-session routing semantics', () => {
 
   it('keeps CORS headers and handles preflight inside generated proxy locations', () => {
     const entrypoint = readFileSync(resolve(process.cwd(), 'docker-entrypoint.sh'), 'utf8')
-    const allowHeaders = "add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key' always;"
+    const allowHeaders = "add_header 'Access-Control-Allow-Headers' 'DNT,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization,Idempotency-Key,X-Idempotency-Key,X-Identity-IAM-Role-Write-Correlation,X-Identity-IAM-Role-Write-Require-Dual-Write' always;"
 
     // Single-backend, weighted primary, and failover locations each declare
     // their own headers because any add_header in a location disables Nginx's
@@ -95,5 +95,15 @@ describe('user-management auth-session routing semantics', () => {
     expect(nginxTemplate).toMatch(/location = \/debug-env\.json \{[\s\S]*?return 404;/)
     expect(nginxTemplate).toMatch(/location = \/api-diagnostics \{[\s\S]*?return 404;/)
     expect(nginxTemplate).toMatch(/location = \/api-diagnostics\/ \{[\s\S]*?return 404;/)
+  })
+
+  it('excludes identity writes from both upstream retries and 5xx failover', () => {
+    const config = readFileSync(resolve(process.cwd(), 'nginx.conf.template'), 'utf8')
+    const entrypoint = readFileSync(resolve(process.cwd(), 'docker-entrypoint.sh'), 'utf8')
+    expect(config).toContain('Idempotency-Key')
+    expect(config).toContain('map "$request_method:$uri" $allow_identity_failover')
+    expect(config).toContain('plugin-campus/users/password')
+    expect(entrypoint).toContain('proxy_next_upstream off;')
+    expect(entrypoint).toMatch(/if \(\\\$allow_identity_failover\) \{\s+error_page 502 503 504/)
   })
 })

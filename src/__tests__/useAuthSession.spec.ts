@@ -93,4 +93,18 @@ describe('useAuthSession', () => {
     expect(session.isAdminUser.value).toBe(false)
     expect(session.hasRootAccess.value).toBe(false)
   })
+
+  it('discards a late privileged response after the current verification failed', async () => {
+    let resolve!: (value: unknown) => void
+    verifyCurrentToken.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    verifyCurrentToken.mockRejectedValueOnce(new Error('unavailable'))
+    const { useAuthSession } = await import('../composables/useAuthSession')
+    const session = useAuthSession()
+    const stale = session.fetchSession(true)
+    await expect(session.fetchSession(true)).rejects.toThrow('unavailable')
+    resolve({ data: { data: { id: 7, roles: ['root'] } } })
+    await stale
+    expect(session.user.value).toBeNull()
+    expect(session.loaded.value).toBe(false)
+  })
 })

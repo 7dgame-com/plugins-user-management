@@ -96,6 +96,7 @@
 </template>
 
 <script setup lang="ts">
+import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -193,17 +194,23 @@ async function checkInviteCode() {
 
 // Send email verification code
 async function sendCode() {
-  if (!isEmailValid.value || countdown.value > 0) return
+  if (sendingCode.value || !isEmailValid.value || countdown.value > 0) return
   sendingCode.value = true
   try {
-    await api.post('/register-send-code', {
+    const response = await api.post('/register-send-code', {
       inviteCode: inviteCode.value,
       email: form.value.email,
     })
+    assertPluginUserWriteSucceeded(response, t('register.messages.failed'))
     ElMessage.success(t('register.messages.success'))
     startCountdown()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('register.messages.failed'))
+    if (isUnconfirmedWrite(err)) {
+      startCountdown()
+      ElMessage.warning(t('user.messages.writeUnknown'))
+    } else {
+      ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('register.messages.failed'))
+    }
   } finally {
     sendingCode.value = false
   }
@@ -222,21 +229,28 @@ function startCountdown() {
 
 // Submit registration
 async function handleSubmit() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (!valid) return
-
+  if (submitting.value || registered.value || inviteError.value) return
   submitting.value = true
   try {
-    await api.post('/register', {
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (!valid) return
+    const response = await api.post('/register', {
       inviteCode: inviteCode.value,
       username: form.value.username,
       password: form.value.password,
       email: form.value.email,
       verificationCode: form.value.verificationCode,
     })
+    assertPluginUserWriteSucceeded(response, t('register.messages.failed'))
     registered.value = true
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('register.messages.failed'))
+    if (isUnconfirmedWrite(err)) {
+      inviteError.value = t('user.messages.writeUnknown')
+      form.value.password = ''
+      ElMessage.warning(inviteError.value)
+    } else {
+      ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('register.messages.failed'))
+    }
   } finally {
     submitting.value = false
   }
