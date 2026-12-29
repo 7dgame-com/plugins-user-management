@@ -1,3 +1,4 @@
+import { isParentMessage } from '../utils/hostOrigin'
 import { ref, watchEffect } from 'vue'
 
 const DARK_THEMES = ['deep-space', 'cyber-tech']
@@ -30,9 +31,9 @@ export function setThemeFromConfig(config: Record<string, unknown>) {
 /** 监听主框架的主题切换消息 */
 function listenForThemeChange() {
   window.addEventListener('message', (event) => {
-    if (event.source !== window.parent) return
+    if (!isParentMessage(event)) return
     const { type, payload } = event.data || {}
-    if (type === 'THEME_CHANGE' && payload?.theme) {
+    if (type === 'THEME_CHANGE' && typeof payload?.theme === 'string' && payload.theme) {
       themeName.value = payload.theme
       isDark.value = DARK_THEMES.includes(payload.theme)
     }
@@ -42,6 +43,7 @@ function listenForThemeChange() {
 /** 同步 data-theme 到 html 元素 */
 watchEffect(() => {
   const el = document.documentElement
+  el.dataset.style = themeName.value === 'standard' ? 'standard' : 'default'
   el.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
   // Element Plus 内置暗黑模式需要 html.dark
   if (isDark.value) {

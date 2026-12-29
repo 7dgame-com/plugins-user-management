@@ -1,3 +1,4 @@
+import { parentTarget } from '../utils/hostOrigin'
 import axios from 'axios'
 import { createPluginUserWriteIdempotencyKey } from '../utils/writeId'
 import type { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
@@ -276,7 +277,7 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
         removeAllTokens()
 
         if (isInIframe()) {
-          window.parent.postMessage({ type: 'TOKEN_EXPIRED' }, '*')
+          window.parent.postMessage({ type: 'TOKEN_EXPIRED' }, parentTarget())
         }
 
         processQueue(
@@ -648,8 +649,8 @@ export async function replayLastGuardedRoleWrite(): Promise<{
   return { response, evidence }
 }
 
-export function getPluginUsers(params?: Record<string, unknown>): Promise<{ data: any }> {
-  return getPluginUserReadonly('/users', params)
+export function getPluginUsers(params?: Record<string, unknown>, signal?: AbortSignal): Promise<{ data: any }> {
+  return getPluginUserReadonly('/users', params, signal)
 }
 
 export function getPluginUserDetail(id: string | number): Promise<{ data: any }> {
@@ -685,8 +686,9 @@ export interface LoginAuditResponse {
   }
 }
 
-export function getPluginUserLoginAudit(id: string | number): Promise<{ data: LoginAuditResponse }> {
-  return identityPluginUserApi.get(`/users/${id}/login-audit`)
+export function getPluginUserLoginAudit(id: string | number, signal?: AbortSignal): Promise<{ data: LoginAuditResponse }> {
+  const path = `/users/${id}/login-audit`
+  return signal ? identityPluginUserApi.get(path, { signal }) : identityPluginUserApi.get(path)
 }
 
 export function listPluginInvitations(): Promise<{ data: any }> {
@@ -697,10 +699,10 @@ export function listPluginInvitationRecords(code: string): Promise<{ data: any }
   return getPluginUserReadonly('/invitation-records', { code })
 }
 
-function getPluginUserReadonly(path: string, params?: Record<string, unknown>): Promise<{ data: any }> {
-  return identityPluginUserApi.get(path, { params }).catch((err: AxiosError) => {
-    if (shouldFallbackToLegacyPluginUser(err)) {
-      return userApi.get(path, { params })
+function getPluginUserReadonly(path: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<{ data: any }> {
+  return identityPluginUserApi.get(path, { params, signal }).catch((err: AxiosError) => {
+    if (!signal?.aborted && shouldFallbackToLegacyPluginUser(err)) {
+      return userApi.get(path, { params, signal })
     }
     return Promise.reject(err)
   })
@@ -1059,7 +1061,7 @@ function postRoleWriteHostMessage(type: string, payload: Record<string, unknown>
     type,
     id: `role-write-host-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     payload,
-  }, '*')
+  }, parentTarget())
 }
 
 function normalizeRoleWritePath(path: string): string {

@@ -18,7 +18,8 @@ vi.mock('../api', () => ({
   updateOrganization: (...args: unknown[]) => updateOrganization(...args),
 }))
 
-vi.mock('element-plus', () => ({
+vi.mock('element-plus', async (importOriginal) => ({
+  ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: {
     error: messageError,
     success: messageSuccess,

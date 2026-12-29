@@ -3,8 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App.vue'
 import { useAuthSession } from '../composables/useAuthSession'
 import { usePermissions } from '../composables/usePermissions'
-import { getRefreshToken, getToken, listenForParentToken, setRefreshToken } from '../utils/token'
+import { getRefreshToken, getToken, removeAllTokens, setRefreshToken } from '../utils/token'
 
+vi.hoisted(() => {
+  // Instantiate the real token store as an iframe, isolated from localStorage.
+  vi.stubGlobal('self', {})
+  vi.stubGlobal('parent', { postMessage: vi.fn() })
+})
 const { verify, clearCanary } = vi.hoisted(() => ({ verify: vi.fn(), clearCanary: vi.fn() }))
 vi.mock('../api', () => ({
   verifyCurrentToken: verify,
@@ -12,12 +17,12 @@ vi.mock('../api', () => ({
   invalidatePendingSessionRequests: vi.fn(),
   handleRoleWriteHostMessage: vi.fn(),
 }))
-vi.mock('../utils/token', async importOriginal => ({
-  ...await importOriginal<typeof import('../utils/token')>(),
-  isInIframe: () => true,
-}))
+
 vi.mock('../composables/useTheme', () => ({ setThemeFromConfig: vi.fn() }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ meta: { requiresPermission: 'update-user' } }) }))
+vi.mock('../composables/usePageFailure', () => ({
+  usePageFailure: () => ({ failedRoute: '', retryPage: vi.fn() }),
+}))
+vi.mock('vue-router', () => ({ useRoute: () => ({ matched: [{}], fullPath: '/users', meta: { requiresPermission: 'update-user' } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 
 const token = (uid: number, revision = 1, session_version?: number) =>
@@ -30,24 +35,22 @@ function deferVerification() {
 }
 function send(type: string, value?: string) {
   window.dispatchEvent(new MessageEvent('message', {
-    source: window.parent,
+    source: window.parent, origin: 'http://localhost:3001',
     data: { type, payload: { token: value } },
   }))
 }
 const session = useAuthSession()
 const permissions = usePermissions()
 const mountApp = () => mount(App, {
-  global: { stubs: { RouterView: { template: '<input name="draft" />' } } },
+  global: { mocks: { $t: (key: string) => key }, stubs: { RouterView: { template: '<input name="draft" />' } } },
 })
 let app: ReturnType<typeof mountApp>
-let stopEarlyListener: () => void
 
 beforeEach(async () => {
   localStorage.clear()
-  session.clearSession()
+  session.resetSession()
   verify.mockReset().mockResolvedValueOnce(verified(7))
-  // This listener writes localStorage before App.vue receives each message.
-  stopEarlyListener = listenForParentToken(vi.fn())
+  removeAllTokens()
   app = mountApp()
   send('INIT', token(7))
   await flushPromises()
@@ -58,15 +61,15 @@ beforeEach(async () => {
 
 afterEach(() => {
   app.unmount()
-  stopEarlyListener()
-  session.clearSession()
+  removeAllTokens()
+  session.resetSession()
   localStorage.clear()
 })
 
 describe('host permission changes', () => {
   it('does not open a protected route solely from another tab’s cached credentials', async () => {
     app.unmount()
-    session.clearSession()
+    session.resetSession()
     verify.mockClear()
     app = mountApp()
     await flushPromises()
@@ -74,34 +77,39 @@ describe('host permission changes', () => {
     expect(app.find('input').exists()).toBe(false)
   })
 
-  it('consumes the current frame’s early INIT once and verifies that actor', async () => {
+  it('accepts INIT from the current frame once and ignores persisted bootstrap payloads', async () => {
     app.unmount()
-    session.clearSession()
+    session.resetSession()
     verify.mockClear().mockResolvedValueOnce(verified(7))
-    Object.assign(window, { __EARLY_INIT_PAYLOAD__: { token: token(7) } })
-    app = mountApp()
-    await flushPromises()
-    expect(verify).toHaveBeenCalledOnce()
-    expect(permissions.hasAny()).toBe(true)
-    expect(window).not.toHaveProperty('__EARLY_INIT_PAYLOAD__')
+    Object.assign(window, { __EARLY_INIT_PAYLOAD__: { token: token(8) } })
+    try {
+      app = mountApp()
+      await flushPromises()
+      expect(verify).not.toHaveBeenCalled()
+      send('INIT', token(7))
+      send('INIT', token(7))
+      await flushPromises()
+      expect(verify).toHaveBeenCalledOnce()
+      expect(permissions.hasAny()).toBe(true)
+      expect(getToken()).toBe(token(7))
+    } finally {
+      Reflect.deleteProperty(window, '__EARLY_INIT_PAYLOAD__')
+    }
   })
 
-  it('preserves a same-session storage refresh but refuses a new session or operator', async () => {
-    verify.mockResolvedValueOnce(verified(7))
-    localStorage.setItem('user-mgmt-token', token(7, 2, 0))
-    window.dispatchEvent(new StorageEvent('storage'))
-    await flushPromises()
-    expect(verify).toHaveBeenCalledTimes(2)
-    expect(app.get('input').element.value).toBe('unfinished')
-    localStorage.setItem('user-mgmt-token', token(8))
-    setRefreshToken('next-refresh')
-    window.dispatchEvent(new StorageEvent('storage'))
-    expect(permissions.hasAny()).toBe(false)
-    await flushPromises()
-    expect(app.find('input').exists()).toBe(false)
-    expect(getToken()).toBe(token(8))
-    expect(getRefreshToken()).toBe('next-refresh')
-    expect(verify).toHaveBeenCalledTimes(2)
+  it('isolates the draft and operator from standalone storage refreshes and account changes', async () => {
+    for (const external of [token(7, 2, 0), token(8)]) {
+      localStorage.setItem('user-mgmt-token', external)
+      window.dispatchEvent(new StorageEvent('storage'))
+      await flushPromises()
+      expect(app.get('input').element.value).toBe('unfinished')
+      expect(verify).toHaveBeenCalledOnce()
+      expect(getToken()).toBe(token(7))
+      expect(getRefreshToken()).toBe('old-refresh')
+    }
+    send('DESTROY')
+    expect(getToken()).toBeNull()
+    expect(localStorage.getItem('user-mgmt-token')).toBe(token(8))
   })
 
   it('drops the draft when the same uid receives a new session version', async () => {

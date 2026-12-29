@@ -1,4 +1,15 @@
 export default {
+  pluginSession: {
+    openMenu: 'ツールのメニューを開く',
+    closeMenu: 'ツールのメニューを閉じる',
+    connecting: 'ワークスペースに接続しています…',
+    timeout: 'ワークスペースから応答がありません。再接続してください。',
+    failed: 'アクセス権限を確認できません。',
+    denied: 'このアカウントにはこのページへのアクセス権限がありません。',
+    retry: '再試行',
+    fromHost: 'ワークスペースからこのツールを開いてください。',
+    pageFailed: 'ページを読み込めませんでした。もう一度お試しください。',
+  },
   pluginMeta: {
     name: 'ユーザー管理',
     description: 'ユーザーのCRUD管理ツール',

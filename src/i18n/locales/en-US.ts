@@ -1,4 +1,15 @@
 export default {
+  pluginSession: {
+    openMenu: 'Open tool navigation',
+    closeMenu: 'Close tool navigation',
+    connecting: 'Connecting to the workspace…',
+    timeout: 'The workspace did not respond. Reconnect to continue.',
+    failed: 'Could not verify access. Please try again.',
+    denied: 'Your account does not have access to this page.',
+    retry: 'Retry',
+    fromHost: 'Open this tool from the workspace.',
+    pageFailed: 'Could not load this page. Please try again.',
+  },
   pluginMeta: {
     name: 'User Management',
     description: 'User CRUD management tool',

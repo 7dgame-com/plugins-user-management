@@ -25,6 +25,7 @@
             </el-tag>
           </template>
         </el-table-column>
+        <!-- @vue-generic {Invitation} -->
         <el-table-column :label="t('common.actions')" width="160" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="viewRecords(row)">{{ t('invitation.viewRecords') }}</el-button>
@@ -66,8 +67,43 @@
 
 <script setup lang="ts">
 import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
+import {
+  ElButton,
+  ElDialog,
+  ElEmpty,
+  ElForm,
+  ElFormItem,
+  ElIcon,
+  ElInput,
+  ElInputNumber,
+  ElLoadingDirective as vLoading,
+  ElMessage,
+  ElOption,
+  ElPopconfirm,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+  ElTag,
+} from 'element-plus'
+import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/empty/style/css'
+import 'element-plus/es/components/form/style/css'
+import 'element-plus/es/components/form-item/style/css'
+import 'element-plus/es/components/icon/style/css'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/input-number/style/css'
+import 'element-plus/es/components/loading/style/css'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/option/style/css'
+import 'element-plus/es/components/popconfirm/style/css'
+import 'element-plus/es/components/select/style/css'
+import 'element-plus/es/components/table/style/css'
+import 'element-plus/es/components/table-column/style/css'
+import 'element-plus/es/components/tag/style/css'
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import api, { listPluginInvitationRecords, listPluginInvitations } from '../api'
 

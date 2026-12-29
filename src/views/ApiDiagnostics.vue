@@ -123,6 +123,7 @@
             </div>
           </template>
         </el-table-column>
+        <!-- @vue-generic {ProxyTestItem} -->
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="runProxyTest(row)">检测</el-button>
@@ -176,6 +177,7 @@
             </div>
           </template>
         </el-table-column>
+        <!-- @vue-generic {TestItem} -->
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="runSingle(row)">测试</el-button>
@@ -286,6 +288,7 @@
             <div v-if="row.errorMessage" class="error-msg">❌ {{ row.errorMessage }}</div>
           </template>
         </el-table-column>
+        <!-- @vue-generic {RawTestItem} -->
         <el-table-column label="操作" width="100" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="runRawTest(row)">测试</el-button>
@@ -316,6 +319,26 @@
 </template>
 
 <script setup lang="ts">
+import {
+  ElAlert,
+  ElButton,
+  ElIcon,
+  ElInput,
+  ElOption,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+  ElTag,
+} from 'element-plus'
+import 'element-plus/es/components/alert/style/css'
+import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/icon/style/css'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/option/style/css'
+import 'element-plus/es/components/select/style/css'
+import 'element-plus/es/components/table/style/css'
+import 'element-plus/es/components/table-column/style/css'
+import 'element-plus/es/components/tag/style/css'
 import { ref, reactive, onMounted } from 'vue'
 import { Loading } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'

@@ -5,7 +5,8 @@ import UserList from '../views/UserList.vue'
 
 const TABLE_ROWS_KEY = Symbol('tableRows')
 
-const { allowedActions, apiGet, changePluginUserRole, deletePluginUser, getPluginUserLoginAudit, verifyCurrentToken, messageError } = vi.hoisted(() => ({
+const { actor, allowedActions, apiGet, changePluginUserRole, deletePluginUser, getPluginUserLoginAudit, verifyCurrentToken, messageError } = vi.hoisted(() => ({
+  actor: { value: { id: 99, roles: ['root'] } },
   allowedActions: new Set(['list-users']),
   apiGet: vi.fn(),
   changePluginUserRole: vi.fn(),
@@ -21,7 +22,8 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('element-plus', () => ({
+vi.mock('element-plus', async (importOriginal) => ({
+  ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: {
     error: messageError,
     success: vi.fn(),
@@ -30,6 +32,7 @@ vi.mock('element-plus', () => ({
 
 vi.mock('../composables/usePermissions', () => ({
   usePermissions: () => ({
+    user: actor,
     can: (action: string) => allowedActions.has(action),
   }),
 }))
@@ -74,7 +77,7 @@ const ElTableColumnStub = defineComponent({
 const ElInputStub = defineComponent({
   props: ['modelValue'],
   emits: ['update:modelValue', 'clear', 'keyup'],
-  template: '<input :value="modelValue" @input="$emit(`update:modelValue`, $event.target.value)" />',
+  template: '<input @keyup="$emit(`keyup`, $event)" :value="modelValue" @input="$emit(`update:modelValue`, $event.target.value)" />',
 })
 
 const ElPaginationStub = defineComponent({
@@ -173,7 +176,7 @@ describe('UserList', () => {
     allowedActions.clear()
     allowedActions.add('list-users')
 
-    verifyCurrentToken.mockResolvedValue({ data: { data: { id: 99, roles: ['root'] } } })
+    actor.value = { id: 99, roles: ['root'] }
   })
 
   it('unpins actions on an iframe resize and completes an inline role change with a fresh read', async () => {
@@ -305,7 +308,7 @@ describe('UserList', () => {
     await auditButton!.trigger('click')
     await flushPromises()
 
-    expect(getPluginUserLoginAudit).toHaveBeenCalledWith(1)
+    expect(getPluginUserLoginAudit).toHaveBeenCalledWith(1, expect.any(AbortSignal))
     expect(wrapper.text()).toContain('user.loginAudit.title - alice')
     expect(wrapper.text()).toContain('legacy-backend')
     expect(wrapper.text()).toContain('trace-1')
@@ -313,7 +316,7 @@ describe('UserList', () => {
 
   it('disables deleting the current signed-in user', async () => {
     allowedActions.add('delete-user')
-    verifyCurrentToken.mockResolvedValue({ data: { data: { id: 1, roles: ['admin'] } } })
+    actor.value = { id: 1, roles: ['admin'] }
     apiGet.mockResolvedValue(buildListResponse([{ id: 1, title: 'Acme Studio', name: 'acme' }]))
 
     const wrapper = mountPage()
@@ -328,5 +331,63 @@ describe('UserList', () => {
     await deleteButton!.trigger('click')
 
     expect(deletePluginUser).not.toHaveBeenCalled()
+  })
+
+  it('uses the verified actor and ignores a superseded search response', async () => {
+    let resolve!: (data: unknown) => void
+    apiGet.mockReturnValueOnce(new Promise(done => { resolve = done }))
+    const nextPage = buildListResponse([])
+    nextPage.data.data[0]!.username = 'latest-result'
+    apiGet.mockResolvedValueOnce(nextPage)
+    const wrapper = mountPage()
+    await wrapper.get('input').setValue('latest')
+    await wrapper.get('input').trigger('keyup', { key: 'Enter' })
+    await flushPromises()
+    expect(verifyCurrentToken).not.toHaveBeenCalled()
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(apiGet.mock.calls[0]![1].aborted).toBe(true)
+    expect(apiGet.mock.calls[1]![0].search).toBe('latest')
+    resolve(buildListResponse([]))
+    await flushPromises()
+    expect(wrapper.text()).toContain('latest-result')
+    wrapper.unmount()
+  })
+
+  it('offers retry instead of an empty table on network errors', async () => {
+    apiGet.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(buildListResponse([]))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('user.messages.fetchFailed')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('alice')
+    wrapper.unmount()
+  })
+
+  it('never displays a late login audit under a different user name', async () => {
+    const page = buildListResponse([])
+    page.data.data.push({ ...page.data.data[0]!, id: 2, username: 'second-user' })
+    page.data.pagination.total = 2
+    apiGet.mockResolvedValue(page)
+    const response = (traceId: string) => ({
+      data: { code: 0, data: { stats: null, recentEvents: [{ eventKey: traceId, traceId, success: true }] } },
+    })
+    let finish!: (data: unknown) => void
+    getPluginUserLoginAudit.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    getPluginUserLoginAudit.mockResolvedValueOnce(response('current-trace'))
+    const wrapper = mountPage()
+    await flushPromises()
+    const actions = wrapper.findAll('button').filter(button => button.text().includes('user.loginAudit.action'))
+    await actions[0]!.trigger('click')
+    await actions[1]!.trigger('click')
+    await flushPromises()
+    expect(getPluginUserLoginAudit.mock.calls[0]![1].aborted).toBe(true)
+    finish(response('obsolete-trace'))
+    await flushPromises()
+    expect(wrapper.text()).toContain('user.loginAudit.title - second-user')
+    expect(wrapper.text()).toContain('current-trace')
+    expect(wrapper.text()).not.toContain('obsolete-trace')
+    wrapper.unmount()
   })
 })

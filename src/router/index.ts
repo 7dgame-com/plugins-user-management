@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import 'element-plus/es/components/message/style/css'
 import { isInIframe } from '../utils/token'
 import { usePermissions } from '../composables/usePermissions'
 import {
@@ -125,7 +126,8 @@ router.beforeEach((to) => {
 })
 router.beforeEach(permissionGuard)
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  if (failure) return
   notifyHostPluginUrlChanged(to.fullPath)
   requestPendingRoleWriteHostHandoff(to.path)
 })

@@ -94,6 +94,10 @@
 </template>
 
 <script setup lang="ts">
+import { ElAlert, ElButton, ElTag } from 'element-plus'
+import 'element-plus/es/components/alert/style/css'
+import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/tag/style/css'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {

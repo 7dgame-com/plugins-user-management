@@ -1,3 +1,5 @@
+import { isParentMessage, parentTarget } from './hostOrigin'
+
 const TOKEN_KEY = 'user-mgmt-token'
 const REFRESH_TOKEN_KEY = 'user-mgmt-refresh-token'
 
@@ -10,28 +12,38 @@ export function isInIframe(): boolean {
   }
 }
 
+// Embedded sessions belong to a single iframe. Only standalone mode uses
+// its own persisted login, which must not be read or overwritten by the host.
+const embedded = isInIframe()
+let access: string | null = null
+let refresh: string | null = null
+
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
+  return embedded ? access : localStorage.getItem(TOKEN_KEY)
 }
 
 export function setToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token)
+  if (embedded) access = token
+  else localStorage.setItem(TOKEN_KEY, token)
 }
 
 export function removeToken() {
-  localStorage.removeItem(TOKEN_KEY)
+  if (embedded) access = null
+  else localStorage.removeItem(TOKEN_KEY)
 }
 
 export function getRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_TOKEN_KEY)
+  return embedded ? refresh : localStorage.getItem(REFRESH_TOKEN_KEY)
 }
 
 export function setRefreshToken(token: string) {
-  localStorage.setItem(REFRESH_TOKEN_KEY, token)
+  if (embedded) refresh = token
+  else localStorage.setItem(REFRESH_TOKEN_KEY, token)
 }
 
 export function removeRefreshToken() {
-  localStorage.removeItem(REFRESH_TOKEN_KEY)
+  if (embedded) refresh = null
+  else localStorage.removeItem(REFRESH_TOKEN_KEY)
 }
 
 export function removeAllTokens() {
@@ -51,7 +63,7 @@ function decodeTokenPayload(token: string | null | undefined): Record<string, un
     const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0))
     const payload = JSON.parse(new TextDecoder().decode(bytes)) as unknown
     return payload && typeof payload === 'object' && !Array.isArray(payload)
-      ? payload as Record<string, unknown>
+      ? (payload as Record<string, unknown>)
       : null
   } catch {
     return null
@@ -63,15 +75,14 @@ export function getTokenActorSubject(token: string | null | undefined): string |
   if (!payload) return null
 
   const subject = payload.uid ?? payload.sub
-  const numericSubject = typeof subject === 'number'
-    ? subject
-    : typeof subject === 'string' && /^\d+$/.test(subject.trim())
-      ? Number(subject)
-      : Number.NaN
+  const numericSubject =
+    typeof subject === 'number'
+      ? subject
+      : typeof subject === 'string' && /^\d+$/.test(subject.trim())
+        ? Number(subject)
+        : Number.NaN
 
-  return Number.isSafeInteger(numericSubject) && numericSubject > 0
-    ? `uid:${numericSubject}`
-    : null
+  return Number.isSafeInteger(numericSubject) && numericSubject > 0 ? `uid:${numericSubject}` : null
 }
 
 function sessionVersion(token: string): number | null {
@@ -112,7 +123,7 @@ export function isFreshAccessToken(
 export function isUsableRefreshedToken(
   currentToken: string | null | undefined,
   nextToken: string | null | undefined,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): boolean {
   if (!nextToken || nextToken === currentToken || !isFreshAccessToken(nextToken, nowMs)) {
     return false
@@ -125,7 +136,7 @@ export function isUsableRefreshedToken(
 
 export function haveSameTokenActor(
   currentToken: string | null | undefined,
-  nextToken: string | null | undefined
+  nextToken: string | null | undefined,
 ): boolean {
   if (!currentToken || !nextToken) return false
   if (currentToken === nextToken) return true
@@ -145,16 +156,16 @@ export function haveSameTokenActor(
  */
 export function listenForParentToken(callback: (token: string) => void): () => void {
   function handleMessage(event: MessageEvent) {
-    if (event.source !== window.parent) return
+    if (!isParentMessage(event)) return
 
     const { type, payload } = event.data || {}
 
-    if (type === 'INIT' && payload?.token) {
+    if (type === 'INIT' && typeof payload?.token === 'string' && payload.token.trim()) {
       setToken(payload.token)
       callback(payload.token)
     }
 
-    if (type === 'TOKEN_UPDATE' && payload?.token) {
+    if (type === 'TOKEN_UPDATE' && typeof payload?.token === 'string' && payload.token.trim()) {
       setToken(payload.token)
       callback(payload.token)
     }
@@ -174,37 +185,34 @@ export function listenForParentToken(callback: (token: string) => void): () => v
 export function requestParentTokenRefresh(): Promise<{
   accessToken: string
 } | null> {
-  const timeout = Number(
-    import.meta.env.VITE_IFRAME_REFRESH_TIMEOUT
-  ) || 3000
+  const timeout = Number(import.meta.env.VITE_IFRAME_REFRESH_TIMEOUT) || 3000
 
   return new Promise((resolve) => {
     let settled = false
 
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== window.parent) return
+      if (!isParentMessage(event)) return
 
       const { type, payload } = event.data || {}
-      if (type === 'TOKEN_UPDATE' && payload?.token) {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        window.removeEventListener('message', onMessage)
-        resolve({ accessToken: payload.token })
+      if (type === 'DESTROY') finish(null)
+      if (type === 'TOKEN_UPDATE' && typeof payload?.token === 'string' && payload.token.trim()) {
+        finish({ accessToken: payload.token.trim() })
       }
     }
 
-    const timer = setTimeout(() => {
+    function finish(result: { accessToken: string } | null) {
       if (settled) return
       settled = true
+      clearTimeout(timer)
       window.removeEventListener('message', onMessage)
-      resolve(null)
-    }, timeout)
+      resolve(result)
+    }
 
+    const timer = setTimeout(() => finish(null), timeout)
     window.addEventListener('message', onMessage)
     window.parent.postMessage(
       { type: 'TOKEN_REFRESH_REQUEST', id: `token-refresh-request-${Date.now()}` },
-      '*'
+      parentTarget(),
     )
   })
 }

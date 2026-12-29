@@ -71,6 +71,7 @@ describe('AppLayout', () => {
 
   it('shows a navbar toggle button that can manually expand the sidebar', async () => {
     const wrapper = mount(AppLayout, {
+      attachTo: document.body,
       global: {
         plugins: [i18n],
         mocks: {
@@ -106,6 +107,12 @@ describe('AppLayout', () => {
     await wrapper.find('.menu-btn').trigger('click')
 
     expect(wrapper.find('.sidebar').classes()).toContain('open')
+    expect(wrapper.get('.menu-btn').attributes('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(wrapper.get('.sidebar-close').element)
+    await wrapper.get('.sidebar-close').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.get('.menu-btn').attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(wrapper.get('.menu-btn').element)
+    wrapper.unmount()
   })
 
   it('keeps the sidebar collapsed by default on desktop layouts', () => {

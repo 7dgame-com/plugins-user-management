@@ -29,7 +29,8 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('element-plus', () => ({
+vi.mock('element-plus', async (importOriginal) => ({
+  ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: {
     error: messageError,
     warning: messageWarning,
@@ -112,7 +113,7 @@ const ElTagStub = defineComponent({ template: '<span><slot /></span>' })
 function mountForm() {
   return mount(BatchCreateForm, {
     global: {
-      components: {
+      stubs: {
         ElForm: ElFormStub,
         ElFormItem: ElFormItemStub,
         ElInput: ElInputStub,

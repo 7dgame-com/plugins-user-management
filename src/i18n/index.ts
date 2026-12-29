@@ -1,3 +1,4 @@
+import { isParentMessage } from '../utils/hostOrigin'
 import { createI18n } from 'vue-i18n'
 import zhCN from './locales/zh-CN'
 import zhTW from './locales/zh-TW'
@@ -33,7 +34,7 @@ const i18n = createI18n({
 
 // 监听主框架的 LANG_CHANGE 消息，运行时切换语言无需刷新
 window.addEventListener('message', (event) => {
-  if (event.source !== window.parent) return
+  if (!isParentMessage(event)) return
   const { type, payload } = (event.data || {}) as { type?: string; payload?: { lang?: string } }
   if (type === 'LANG_CHANGE' && payload?.lang) {
     const lang = payload.lang

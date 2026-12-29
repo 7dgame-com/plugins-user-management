@@ -202,3 +202,136 @@ body {
     margin-left: 0;
   }
 }
+
+html[data-style="standard"] {
+  --primary-color: #202020;
+  --primary-hover: #393939;
+  --primary-light: #eeeeee;
+  --primary-dark: #111;
+  --text-primary: #202020;
+  --text-secondary: #606060;
+  --text-muted: #737373;
+  --bg-page: #fff;
+  --bg-card: #fff;
+  --bg-secondary: #fafafa;
+  --bg-active: #eee;
+  --bg-hover: #f6f6f6;
+  --border-color: #e5e5e5;
+  --border-color-hover: #aaa;
+  --panel-radius: 12px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-sm: none;
+  --el-border-radius-base: 8px;
+  --el-color-primary: var(--primary-color);
+  --el-color-primary-light-3: #404040;
+  --el-color-primary-light-5: #8f8f8f;
+  --el-color-primary-light-7: #d4d4d4;
+  --el-color-primary-light-8: #e7e7e7;
+  --el-color-primary-light-9: #f5f5f5;
+  --el-color-primary-dark-2: #101010;
+  --el-text-color-regular: var(--text-secondary);
+  --el-text-color-secondary: var(--text-muted);
+  --el-text-color-placeholder: #777;
+  --el-border-color: var(--border-color);
+  --el-border-color-hover: var(--border-color-hover);
+  --el-border-color-light: var(--border-color);
+  --el-fill-color-light: var(--bg-hover);
+  --el-bg-color: var(--bg-card);
+  --el-bg-color-page: var(--bg-page);
+  --el-font-family: var(--font-family);
+}
+
+html[data-style="standard"] .el-button {
+  font-weight: 500;
+}
+html[data-style="standard"] .el-button--danger.is-text:not(.is-disabled) {
+  color: #b03c36;
+}
+html[data-style="standard"] .el-card {
+  --el-card-border-radius: var(--panel-radius);
+  --el-card-padding: clamp(14px, 2vw, 20px);
+}
+html[data-style="standard"] .el-dialog {
+  border-radius: var(--panel-radius);
+}
+
+html[data-style="standard"] :is(button, a):focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.session-state {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg-page);
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.session-state h1 { font-size: 18px; }
+.session-state button {
+  min-height: 36px;
+  padding: 0 16px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.session-state button:hover { background: var(--bg-hover); }
+.session-state .spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--text-primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .session-state .spinner { animation: session-rotate .8s linear infinite; }
+}
+@keyframes session-rotate { to { transform: rotate(360deg); } }
+
+.read-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: 14px;
+}
+.read-error button {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: inherit;
+  font: inherit;
+  min-height: 34px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+.read-error button:hover { border-color: var(--border-color-hover); }
+
+/* On phones a fixed actions column would hide most of the row. */
+@media (max-width: 640px) {
+  .el-table :is(th, td).el-table-fixed-column--right {
+    position: static !important;
+    right: auto !important;
+  }
+  .el-table .el-table-fixed-column--right::before { display: none; }
+  .el-pagination { gap: 6px; flex-wrap: wrap; }
+}

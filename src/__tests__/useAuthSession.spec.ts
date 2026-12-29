@@ -107,4 +107,68 @@ describe('useAuthSession', () => {
     expect(session.user.value).toBeNull()
     expect(session.loaded.value).toBe(false)
   })
+
+  it('ignores a late response from a superseded verification, even if that response granted root', async () => {
+    const { useAuthSession } = await import('../composables/useAuthSession')
+    const session = useAuthSession()
+    let finish!: (body: unknown) => void
+    verifyCurrentToken.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    verifyCurrentToken.mockResolvedValueOnce({ data: { id: 2, username: 'latest', roles: ['user'] } })
+    const old = session.fetchSession()
+    await session.fetchSession(true)
+    finish({ data: { id: 1, username: 'obsolete', roles: ['root'] } })
+    await old
+    expect(session.user.value?.username).toBe('latest')
+    expect(session.user.value?.roles).toEqual(['user'])
+    expect(session.loading.value).toBe(false)
+  })
+
+  it('shares the newest request and keeps the session cleared after teardown', async () => {
+    const { useAuthSession } = await import('../composables/useAuthSession')
+    const session = useAuthSession()
+    let fail!: (reason: Error) => void
+    let finish!: (body: unknown) => void
+    verifyCurrentToken.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject
+      }),
+    )
+    verifyCurrentToken.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const old = session.fetchSession()
+    const latest = session.fetchSession(true)
+    fail(new Error('expired request'))
+    await old
+    expect(session.loading.value).toBe(true)
+    const shared = session.fetchSession()
+    expect(verifyCurrentToken).toHaveBeenCalledTimes(2)
+    session.resetSession()
+    finish({ data: { id: 2, username: 'obsolete', roles: ['root'] } })
+    await Promise.all([shared, latest])
+    expect(session.loaded.value).toBe(false)
+    expect(session.loading.value).toBe(false)
+    expect(session.failed.value).toBe(false)
+    expect(session.user.value).toBeNull()
+  })
+
+  it.each([
+    { code: 1, data: { id: 2, roles: ['root'] } },
+    { code: 0, data: { roles: ['root'] } },
+    { code: 0, data: { id: -1, roles: ['root'] } },
+  ])('keeps invalid verification responses out of the session', async (body) => {
+    const { useAuthSession } = await import('../composables/useAuthSession')
+    const session = useAuthSession()
+    verifyCurrentToken.mockResolvedValueOnce({ data: body })
+    await expect(session.fetchSession()).rejects.toThrow()
+    expect(session.user.value).toBeNull()
+    expect(session.loaded.value).toBe(false)
+    expect(session.failed.value).toBe(true)
+  })
 })

@@ -14,6 +14,7 @@
         <el-table-column prop="id" label="ID" width="100" />
         <el-table-column prop="title" :label="t('organization.organizationTitle')" min-width="180" />
         <el-table-column prop="name" :label="t('organization.organizationName')" min-width="180" />
+        <!-- @vue-generic {OrganizationItem} -->
         <el-table-column :label="t('common.actions')" width="120">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEditDialog(row)">
@@ -52,8 +53,29 @@
 
 <script setup lang="ts">
 import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
+import {
+  ElButton,
+  ElCard,
+  ElDialog,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElLoadingDirective as vLoading,
+  ElMessage,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus'
+import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/card/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/form/style/css'
+import 'element-plus/es/components/form-item/style/css'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/loading/style/css'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/table/style/css'
+import 'element-plus/es/components/table-column/style/css'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import {
   createOrganization,

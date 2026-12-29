@@ -7,8 +7,8 @@
         :placeholder="t('user.searchPlaceholder')"
         clearable
         class="toolbar-search"
-        @clear="fetchUsers"
-        @keyup.enter="fetchUsers"
+        @clear="applySearch"
+        @keyup.enter="applySearch"
       >
         <template #prefix>
           <el-icon><Search /></el-icon>
@@ -25,11 +25,16 @@
 
     <!-- 用户表格 -->
     <div ref="tableCard" class="table-card responsive-table-surface">
-      <el-table :data="users" v-loading="loading" stripe @sort-change="handleSortChange">
+      <div v-if="listFailed && !loading" class="read-error" role="alert">
+        {{ t('user.messages.fetchFailed') }}
+        <button type="button" @click="fetchUsers">{{ t('pluginSession.retry') }}</button>
+      </div>
+      <el-table v-else :data="users" v-loading="loading" :inert="loading" :aria-busy="loading" stripe @sort-change="handleSortChange">
         <el-table-column prop="id" label="ID" width="80" sortable="custom" />
         <el-table-column prop="username" :label="t('user.username')" min-width="140" sortable="custom" />
         <el-table-column prop="nickname" :label="t('user.nickname')" min-width="140" sortable="custom" />
         <el-table-column prop="email" :label="t('user.email')" min-width="200" sortable="custom" />
+        <!-- @vue-generic {ManagedUser} -->
         <el-table-column prop="organizations" :label="t('organization.userOrganizations')" min-width="220">
           <template #default="{ row }">
             <div
@@ -47,6 +52,7 @@
             <span v-else class="organization-empty">-</span>
           </template>
         </el-table-column>
+        <!-- @vue-generic {ManagedUser} -->
         <el-table-column prop="roles" :label="t('user.role')" width="160" sortable="custom">
           <template #default="{ row }">
             <el-select
@@ -67,11 +73,13 @@
           </template>
         </el-table-column>
 
+        <!-- @vue-generic {ManagedUser} -->
         <el-table-column prop="created_at" :label="t('user.createdAt')" width="180" sortable="custom">
           <template #default="{ row }">
             {{ formatTime(row.created_at) }}
           </template>
         </el-table-column>
+        <!-- @vue-generic {ManagedUser} -->
         <el-table-column
           v-if="can('list-users') || can('update-user') || can('delete-user')"
           :label="t('common.actions')"
@@ -107,15 +115,14 @@
         </el-table-column>
       </el-table>
 
-      <div class="pagination">
+      <div v-if="!listFailed" class="pagination">
         <el-pagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="[10, 20, 50]"
           layout="total, sizes, prev, pager, next"
-          @current-change="fetchUsers"
-          @size-change="fetchUsers"
+          @size-change="page = 1"
         />
       </div>
     </div>
@@ -127,7 +134,11 @@
       class="login-audit-dialog"
     >
       <div v-loading="loginAuditLoading" class="login-audit-content">
-        <template v-if="!loginAuditLoading">
+        <div v-if="auditFailed && !loginAuditLoading" class="read-error" role="alert">
+          {{ t('user.loginAudit.messages.fetchFailed') }}
+          <button type="button" @click="openLoginAudit(selectedAuditUser)">{{ t('pluginSession.retry') }}</button>
+        </div>
+        <template v-else-if="!loginAuditLoading">
           <div v-if="loginAuditStats" class="audit-summary">
             <div class="audit-metric">
               <span>{{ t('user.loginAudit.loginCount') }}</span>
@@ -185,34 +196,73 @@
 <script setup lang="ts">
 import { globalRoles } from '../utils/roleRecovery'
 import { assertPluginUserWriteSucceeded, isUnconfirmedWrite } from '../utils/apiError'
-import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
+import {
+  ElButton,
+  ElDialog,
+  ElEmpty,
+  ElIcon,
+  ElInput,
+  ElLoadingDirective as vLoading,
+  ElMessage,
+  ElOption,
+  ElPagination,
+  ElPopconfirm,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+  ElTag,
+  ElTooltip,
+} from 'element-plus'
+import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/empty/style/css'
+import 'element-plus/es/components/icon/style/css'
+import 'element-plus/es/components/input/style/css'
+import 'element-plus/es/components/loading/style/css'
+import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/option/style/css'
+import 'element-plus/es/components/pagination/style/css'
+import 'element-plus/es/components/popconfirm/style/css'
+import 'element-plus/es/components/select/style/css'
+import 'element-plus/es/components/table/style/css'
+import 'element-plus/es/components/table-column/style/css'
+import 'element-plus/es/components/tag/style/css'
+import 'element-plus/es/components/tooltip/style/css'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Search, Plus, Clock } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import {
   changePluginUserRole,
   deletePluginUser,
   getPluginUserLoginAudit,
   getPluginUsers,
-  verifyCurrentToken,
   type LoginAuditRecentEvent,
   type LoginAuditStats,
 } from '../api'
+import { useLatestRead } from '../composables/useLatestRead'
 import { usePermissions } from '../composables/usePermissions'
 
 const { t } = useI18n()
 
 const ROLE_PRIORITY: Record<string, number> = { root: 4, admin: 3, manager: 2, user: 1 }
 
-const { can } = usePermissions()
+const { can, user } = usePermissions()
 
 const tableCard = ref<HTMLElement | null>(null)
 const pinActions = ref(false)
 let tableObserver: ResizeObserver | undefined
 
-const users = ref<any[]>([])
-const loading = ref(false)
-const updatingUsers = ref(new Set<number>())
+interface ManagedUser {
+  id: number | string
+  username?: string
+  roles?: string[]
+  created_at: number
+  organizations?: { id: string | number; title: string }[]
+}
+
+const users = ref<ManagedUser[]>([])
+const { pending: loading, failed: listFailed, run: loadList } = useLatestRead()
+const updatingUsers = ref(new Set<number | string>())
 const search = ref('')
 const statusFilter = ref<number | undefined>()
 const page = ref(1)
@@ -220,11 +270,11 @@ const pageSize = ref(20)
 const total = ref(0)
 const sortField = ref('')
 const sortOrder = ref('')
-const currentUserId = ref<number | null>(null)
-const currentUserRoles = ref<string[]>([])
+const currentUserId = computed(() => user.value?.id ?? null)
+const currentUserRoles = computed(() => user.value?.roles ?? [])
 const loginAuditDialogVisible = ref(false)
-const loginAuditLoading = ref(false)
-const selectedAuditUser = ref<any | null>(null)
+const { pending: loginAuditLoading, failed: auditFailed, run: loadAudit, cancel: cancelAudit } = useLatestRead()
+const selectedAuditUser = ref<ManagedUser | null>(null)
 const loginAuditStats = ref<LoginAuditStats | null>(null)
 const loginAuditEvents = ref<LoginAuditRecentEvent[]>([])
 
@@ -233,7 +283,7 @@ const loginAuditDialogTitle = computed(() => {
   return username ? `${t('user.loginAudit.title')} - ${username}` : t('user.loginAudit.title')
 })
 
-function getRoleLevel(roles?: string[]): number {
+function getRoleLevel(roles?: readonly string[]): number {
   if (!roles || roles.length === 0) return 0
   return Math.max(...roles.map(r => ROLE_PRIORITY[r] || 0))
 }
@@ -248,17 +298,17 @@ function getRoleLabel(roles?: string[]): string {
   return t(`user.roles.${role}`)
 }
 
-function canChangeRole(row: any): boolean {
+function canChangeRole(row: ManagedUser): boolean {
   const myLevel = getRoleLevel(currentUserRoles.value)
   const targetLevel = getRoleLevel(row.roles)
   return targetLevel <= myLevel
 }
 
-function isRootUser(row: any): boolean {
+function isRootUser(row: ManagedUser): boolean {
   return Array.isArray(row.roles) && row.roles.includes('root')
 }
 
-function isCurrentUser(row: any): boolean {
+function isCurrentUser(row: ManagedUser): boolean {
   return currentUserId.value !== null && Number(row?.id) === currentUserId.value
 }
 
@@ -270,37 +320,32 @@ const availableRoleOptions = computed(() => {
     .map(([role]) => ({ value: role, label: t(`user.roles.${role}`) }))
 })
 
-async function fetchCurrentUser() {
-  try {
-    const { data } = await verifyCurrentToken()
-    currentUserId.value = Number(data.data?.id) || null
-    currentUserRoles.value = data.data?.roles || []
-  } catch {
-    // silent
-  }
+function applySearch() {
+  if (page.value !== 1) page.value = 1
+  else void fetchUsers()
 }
 
-async function fetchUsers() {
-  loading.value = true
-  try {
-    const params: any = { page: page.value, pageSize: pageSize.value }
-    if (search.value) params.search = search.value
-    if (statusFilter.value !== undefined && statusFilter.value !== null) params.status = statusFilter.value
-    if (sortField.value) {
-      params.sort = sortField.value
-      params.order = sortOrder.value
-    }
-    const { data } = await getPluginUsers(params)
-    users.value = data.data
-    total.value = data.pagination.total
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('user.messages.fetchFailed'))
-  } finally {
-    loading.value = false
+function fetchUsers() {
+  const params: Record<string, unknown> = { page: page.value, pageSize: pageSize.value }
+  if (search.value.trim()) params.search = search.value.trim()
+  if (statusFilter.value != null) params.status = statusFilter.value
+  if (sortField.value) {
+    params.sort = sortField.value
+    params.order = sortOrder.value
   }
+  return loadList(
+    signal => getPluginUsers(params, signal),
+    ({ data }) => {
+      if (!Array.isArray(data.data) || !Number.isFinite(data.pagination?.total)) {
+        throw new Error('Invalid user page')
+      }
+      users.value = data.data
+      total.value = data.pagination.total
+    },
+  )
 }
 
-async function handleRoleChange(row: any, newRole: string) {
+async function handleRoleChange(row: ManagedUser, newRole: string) {
   if (newRole === 'root') {
     ElMessage.error(t('user.messages.rootRoleNotAllowed', '不允许将用户设置为 root 角色'))
     return
@@ -319,7 +364,7 @@ async function handleRoleChange(row: any, newRole: string) {
   }
 }
 
-async function handleDelete(id: number) {
+async function handleDelete(id: number | string) {
   if (currentUserId.value !== null && Number(id) === currentUserId.value) {
     ElMessage.error(t('user.messages.deleteSelfNotAllowed'))
     return
@@ -339,28 +384,26 @@ async function handleDelete(id: number) {
   }
 }
 
-async function openLoginAudit(row: any) {
+function openLoginAudit(row: ManagedUser | null) {
+  if (!row) return
   selectedAuditUser.value = row
   loginAuditDialogVisible.value = true
-  loginAuditLoading.value = true
   loginAuditStats.value = null
   loginAuditEvents.value = []
-
-  try {
-    const { data } = await getPluginUserLoginAudit(row.id)
-    loginAuditStats.value = data.data?.stats ?? null
-    loginAuditEvents.value = data.data?.recentEvents ?? []
-  } catch (err: any) {
-    ElMessage.error(err.response?.data?.error || err.response?.data?.message || t('user.loginAudit.messages.fetchFailed'))
-  } finally {
-    loginAuditLoading.value = false
-  }
+  return loadAudit(
+    signal => getPluginUserLoginAudit(row.id, signal),
+    ({ data }) => {
+      if (data.code !== 0 || !Array.isArray(data.data?.recentEvents)) throw new Error('Invalid login audit')
+      loginAuditStats.value = data.data.stats
+      loginAuditEvents.value = data.data.recentEvents
+    },
+  )
 }
 
-function handleSortChange({ prop, order }: { prop: string; order: string | null }) {
-  sortField.value = order ? prop : ''
+function handleSortChange({ prop, order }: { prop: string | null; order: string | null }) {
+  sortField.value = order && prop ? prop : ''
   sortOrder.value = order === 'ascending' ? 'asc' : order === 'descending' ? 'desc' : ''
-  fetchUsers()
+  applySearch()
 }
 
 function formatTime(ts: number) {
@@ -384,8 +427,11 @@ onMounted(() => {
     })
     tableObserver.observe(tableCard.value)
   }
-  fetchCurrentUser()
-  fetchUsers()
+})
+
+watch([page, pageSize], fetchUsers, { immediate: true })
+watch(loginAuditDialogVisible, visible => {
+  if (!visible) cancelAudit()
 })
 
 onBeforeUnmount(() => tableObserver?.disconnect())

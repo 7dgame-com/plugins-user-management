@@ -1,4 +1,15 @@
 export default {
+  pluginSession: {
+    openMenu: '展開工具導覽',
+    closeMenu: '收合工具導覽',
+    connecting: '正在連線至工作區…',
+    timeout: '未收到工作區回應，請重新連線。',
+    failed: '暫時無法確認存取權限。',
+    denied: '目前帳號無權存取此頁面。',
+    retry: '重試',
+    fromHost: '請從工作區開啟此工具。',
+    pageFailed: '頁面載入失敗，請重試。',
+  },
   pluginMeta: {
     name: '用戶管理',
     description: '用戶增删改查管理工具',

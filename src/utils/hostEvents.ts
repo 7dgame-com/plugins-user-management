@@ -1,3 +1,4 @@
+import { parentTarget } from './hostOrigin'
 import { isInIframe } from './token'
 
 type HostEventPayload = {
@@ -24,7 +25,7 @@ function postHostEvent(payload: HostEventPayload): void {
     payload,
   }
 
-  window.parent.postMessage(message, '*')
+  window.parent.postMessage(message, parentTarget())
 }
 
 export function notifyHostPluginUrlChanged(pluginUrl: string): void {
@@ -44,6 +45,6 @@ export function requestPendingRoleWriteHostHandoff(pathname: string): boolean {
     type: 'ROLE_WRITE_CANARY_HANDOFF_REQUEST',
     id: createMessageId(),
     payload: { targetPath: ROLE_WRITE_HANDOFF_TARGET_PATH },
-  }, '*')
+  }, parentTarget())
   return true
 }

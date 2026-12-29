@@ -4,33 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>用户管理</title>
+  <!-- The retry control must work even if the entry stylesheet is missing. -->
+  <style>
+    [data-missing-style] .session-state {
+      position: fixed; inset: 0; z-index: 5000; display: grid; place-content: center;
+      overflow: auto; gap: 12px; padding: 24px; text-align: center;
+      color-scheme: light dark; background: Canvas; color: CanvasText; font: 15px/1.5 system-ui;
+    }
+    [data-missing-style] .session-state svg { display: none; }
+    [data-missing-style] .session-state button { margin: 12px auto; min-height: 36px; padding: 4px 16px; }
+  </style>
 </head>
 <body>
   <div id="app"></div>
   <script>
-    // 在 Vue 挂载前尽早注册 message 监听器，避免错过主框架的 INIT 消息
     (function() {
-      window.__EARLY_INIT_PAYLOAD__ = null;
-      // 只在 iframe 内才监听并存储 token，防止直接访问时复用旧 token
-      var inIframe = false;
-      try { inIframe = window.self !== window.top; } catch(e) { inIframe = true; }
-      if (!inIframe) return;
-      window.addEventListener('message', function earlyHandler(event) {
-        if (event.source !== window.parent) return;
-        // Vue deletes this slot when it takes over the handshake.
-        if (window.__EARLY_INIT_PAYLOAD__ === undefined) {
-          window.removeEventListener('message', earlyHandler);
-          return;
-        }
-        var data = event.data || {};
-        if (data.type === 'DESTROY') window.__EARLY_INIT_PAYLOAD__ = null;
-        if (data.type === 'INIT' || data.type === 'TOKEN_UPDATE') {
-          window.__EARLY_INIT_PAYLOAD__ = data.payload || null;
-          if (data.payload && data.payload.token) {
-            localStorage.setItem('user-mgmt-token', data.payload.token);
-          }
-        }
-      });
       // 从 URL 参数初始化主题
       var params = new URLSearchParams(window.location.search);
       var theme = params.get('theme');

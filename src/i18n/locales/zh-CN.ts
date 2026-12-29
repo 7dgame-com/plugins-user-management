@@ -1,4 +1,15 @@
 export default {
+  pluginSession: {
+    openMenu: '展开侧边栏',
+    closeMenu: '收起侧边栏',
+    connecting: '正在连接工作区…',
+    timeout: '未收到工作区回复，请重新连接。',
+    failed: '暂时无法确认访问权限。',
+    denied: '当前账号没有此页面的访问权限。',
+    retry: '重试',
+    fromHost: '请从工作区打开此工具。',
+    pageFailed: '页面加载失败，请重试。',
+  },
   pluginMeta: {
     name: '用户管理',
     description: '用户增删改查管理工具',

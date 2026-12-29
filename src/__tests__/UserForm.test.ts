@@ -46,7 +46,8 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-vi.mock('element-plus', () => ({
+vi.mock('element-plus', async (importOriginal) => ({
+  ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: {
     error: messageError,
     warning: messageWarning,
@@ -126,7 +127,7 @@ const ElButtonStub = defineComponent({
 function mountForm() {
   return mount(UserForm, {
     global: {
-      components: {
+      stubs: {
         ElForm: ElFormStub,
         ElFormItem: ElFormItemStub,
         ElInput: ElInputStub,

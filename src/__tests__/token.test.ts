@@ -21,7 +21,7 @@ function testJwt(payload: Record<string, unknown>): string {
 
 describe('Bug Condition Exploration', () => {
   beforeEach(() => { localStorage.clear() })
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('Bug 1: PLUGIN_READY should be sent exactly 1 time', () => {
     const postMessageSpy = vi.spyOn(window.parent, 'postMessage')
@@ -42,7 +42,7 @@ describe('Bug Condition Exploration', () => {
 
 describe('Preservation', () => {
   beforeEach(() => { localStorage.clear() })
-  afterEach(() => { vi.restoreAllMocks() })
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('getToken/setToken/removeToken/removeAllTokens round-trip', () => {
     expect(getToken()).toBeNull()
@@ -56,6 +56,7 @@ describe('Preservation', () => {
   })
 
   it('requestParentTokenRefresh resolves with accessToken when parent responds', async () => {
+    vi.stubGlobal('parent', { postMessage: vi.fn() })
     const original = window.addEventListener.bind(window)
     vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, ...rest) => {
       if (type === 'message') {
@@ -63,6 +64,7 @@ describe('Preservation', () => {
           (listener as EventListener)(new MessageEvent('message', {
             data: { type: 'TOKEN_UPDATE', payload: { token: 'new-token' } },
             source: window.parent,
+            origin: 'http://localhost:3001',
           }))
         }, 0)
       }
