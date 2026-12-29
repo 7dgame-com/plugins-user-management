@@ -313,7 +313,7 @@ describe('Preservation', () => {
     }
   })
 
-  it('blocks trailing protected reads after DESTROY while public registration stays anonymous', async () => {
+  it('blocks trailing reads and writes after DESTROY, including legacy invitations', async () => {
     const token = await import('../utils/token')
     const { default: legacy, mainApi, invalidatePendingSessionRequests } = await import('../api/index')
     const adapter = vi.fn(async (config: import('axios').InternalAxiosRequestConfig) =>
@@ -322,14 +322,10 @@ describe('Preservation', () => {
     try {
       await expect(mainApi.get('/plugin/verify-token', { adapter })).rejects.toThrow('Session changed')
       expect(adapter).not.toHaveBeenCalled()
-      await legacy.get('/check-invitation', { adapter })
-      await legacy.post('/register-send-code', {}, { adapter })
-      await legacy.post('/register', {}, { adapter })
-      expect(adapter).toHaveBeenCalledTimes(3)
-      for (const [config] of adapter.mock.calls) {
-        expect(config.headers.Authorization).toBeUndefined()
-        if (config.method === 'post') expect(config.headers.get('Idempotency-Key')).toBeTruthy()
-      }
+      await expect(legacy.get('/check-invitation', { adapter })).rejects.toThrow('Session changed')
+      await expect(legacy.post('/register-send-code', {}, { adapter })).rejects.toThrow('Session changed')
+      await expect(legacy.post('/register', {}, { adapter })).rejects.toThrow('Session changed')
+      expect(adapter).not.toHaveBeenCalled()
       expect(token.requestParentTokenRefresh).not.toHaveBeenCalled()
     } finally {
       invalidatePendingSessionRequests()

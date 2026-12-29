@@ -186,17 +186,11 @@ async function getRequestToken(): Promise<string | null> {
  * 为 axios 实例添加请求/响应拦截器
  */
 function setupInterceptors(instance: ReturnType<typeof axios.create>) {
-  const isPublicRegistration = (config: InternalAxiosRequestConfig) => instance === userApi && (
-    (config.method === 'get' && config.url === '/check-invitation') ||
-    (config.method === 'post' && (config.url === '/register-send-code' || config.url === '/register'))
-  )
-
   // Request: 注入 Authorization header
   instance.interceptors.request.use(async (config) => {
     if (config.method === 'post' && !config.headers.has('Idempotency-Key')) {
       config.headers.set('Idempotency-Key', createPluginUserWriteIdempotencyKey())
     }
-    if (isPublicRegistration(config)) return config
     const version = hostSessionVersion
     if (!isCurrentSession(version)) throw new SessionChangedError()
     requestSessions.set(config, version)
@@ -213,7 +207,6 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
   // Response: 提取 x-refresh-token 响应头 + 处理 401 刷新
   instance.interceptors.response.use(
     (res) => {
-      if (isPublicRegistration(res.config)) return res
       if (!isCurrentSession(requestSessions.get(res.config))) throw new SessionChangedError()
       const refreshToken = res.headers['x-refresh-token']
       if (refreshToken) setRefreshToken(refreshToken)
@@ -224,7 +217,6 @@ function setupInterceptors(instance: ReturnType<typeof axios.create>) {
         _retry?: boolean
       }
       const version = hostSessionVersion
-      if (originalRequest && isPublicRegistration(originalRequest)) return Promise.reject(err)
       if (originalRequest && !isCurrentSession(requestSessions.get(originalRequest))) {
         return Promise.reject(new SessionChangedError())
       }

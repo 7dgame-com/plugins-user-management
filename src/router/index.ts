@@ -31,7 +31,7 @@ export const appRoutes: RouteRecordRaw[] = [
       path: '/register',
       name: 'Register',
       component: () => import('../views/Register.vue'),
-      meta: { title: '邀请注册', public: true }
+      meta: { public: true }
     },
     ...developmentRoutes,
     {
@@ -116,6 +116,13 @@ export function permissionGuard(
   }
 }
 
+// Old bookmarks can contain an invitation code. Discard it before the host
+// sees this public route, including when only the query string changes.
+router.beforeEach((to) => {
+  if (to.name === 'Register' && (to.hash || Object.keys(to.query).length)) {
+    return { name: 'Register', query: {}, hash: '', replace: true }
+  }
+})
 router.beforeEach(permissionGuard)
 
 router.afterEach((to) => {

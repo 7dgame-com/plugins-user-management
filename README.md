@@ -1,13 +1,13 @@
 # 用户管理插件
 
-用户管理工具插件，提供用户增删改查、批量创建用户、邀请码管理等功能。作为插件系统的参考实现，本插件沉淀了后续插件模板和接入规范中的通用模式。
+用户管理工具插件，提供用户增删改查、批量创建用户、历史邀请管理等功能。作为插件系统的参考实现，本插件沉淀了后续插件模板和接入规范中的通用模式。
 
 ## 功能
 
 - **用户管理**：查看用户列表、创建/编辑/删除用户、修改角色
 - **批量创建**：通过模板（如 `student_{001}`）批量生成用户，支持编号补零
-- **邀请码管理**：生成带名额和有效期的邀请链接，查看注册记录
-- **邀请注册**：通过邀请链接自助注册（公开路由，无需登录）
+- **历史邀请管理** 支持查看原有邀请、注册记录和撤销邀请。
+- **小程序注册** 旧书签 `/register` 清除邀请码并展示扫码指引。已配对的开发站可进入主站 `/site/register`，由主站检查小程序注册开关。
 
 ## 架构
 
@@ -101,7 +101,7 @@ xrugc-user-management:
 | POST | /api-auth/v1/plugin-user/change-role | 修改角色（Identity legacy-proxy 优先，未启用时回退 `/api/v1/plugin-user/change-role`） | change-role |
 | POST | /api-auth/v1/plugin-user/batch-create-users | 批量创建用户（Identity legacy-proxy 优先，未启用时回退 `/api/v1/plugin-user/batch-create-users`） | create-user |
 | GET | /api-auth/v1/plugin-user/invitations | 邀请列表 | manage-invitations |
-| POST | /api/v1/plugin-user/create-invitation | 生成邀请链接 | manage-invitations |
+| GET | /api-auth/v1/plugin-user/invitation-records | 历史注册记录 | manage-invitations |
 | POST | /api/v1/plugin-user/delete-invitation | 撤销邀请 | manage-invitations |
 | GET | /api-auth/health | Identity 健康检查 | 无 |
 
