@@ -1,7 +1,10 @@
-// The trial host pairing is documented in BACKEND-SETUP.md. The main site
-// checks its live registration flag. Never forward invitation or redirect data.
+// The develop plugin manifest and older bookmarks use distinct hosts.
+// Never forward an invitation code or let the caller choose the destination.
+const trialPlugins = new Set([
+  'https://user-manager.d.p.01xr.com',
+  'https://user-manager.d.plugins.xrugc.com',
+])
+
 export function registrationPageFor(origin: string): string | null {
-  return origin === 'https://user-manager.d.plugins.xrugc.com'
-    ? 'https://d.dev.xrugc.com/site/register'
-    : null
+  return trialPlugins.has(origin) ? 'https://d.dev.xrugc.com/site/register' : null
 }

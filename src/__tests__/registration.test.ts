@@ -30,9 +30,12 @@ describe('invitation bookmark retirement', () => {
     wrapper.unmount()
   })
 
-  it('links only the documented trial pairing to the gated main page', () => {
+  it('links only the current and historical trial hosts to the gated main page', () => {
+    expect(registrationPageFor('https://user-manager.d.p.01xr.com')).toBe('https://d.dev.xrugc.com/site/register')
     expect(registrationPageFor('https://user-manager.d.plugins.xrugc.com')).toBe('https://d.dev.xrugc.com/site/register')
     for (const origin of [
+      'http://user-manager.d.p.01xr.com',
+      'https://user-manager.d.p.01xr.com.invalid',
       'http://user-manager.d.plugins.xrugc.com',
       'https://user-manager.d.plugins.xrugc.com.invalid',
       'https://user-manager.plugins.xrugc.com',
